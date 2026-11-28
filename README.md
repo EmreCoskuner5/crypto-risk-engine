@@ -113,7 +113,11 @@ python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 ```
-*Configure `.env` with your exchange API keys (see `.env.example`).*
+*Copy `.env.example` to `.env` and add your Bybit API keys.*
+
+**Bybit API keys:** log in to [bybit.com](https://www.bybit.com), switch to **Demo Trading**, then open *API → Create New Key* (System-generated, **Read-Write**, permissions: *Contract → Orders & Positions*). Demo keys only work with `BYBIT_BASE_URL=https://api-demo.bybit.com` (the default); testnet keys from testnet.bybit.com need `https://api-testnet.bybit.com`.
+
+Execution runs on Bybit V5 (USDT linear perpetuals, 1x leverage, one-way mode). Binance is used only as a public market-data feed (order book OBI) and needs no account.
 
 ### 2. Launch the Infrastructure
 Bring up the multi-database and observability stack with a single command:
@@ -133,7 +137,10 @@ python -m atomic_trader.cli backtest --months=12 --symbol=BTCUSDT
 # Paper trading mode
 python -m atomic_trader.cli paper-trade --interval=10
 
-# Live trading on Binance Testnet
+# Check your Bybit API keys
+python -m atomic_trader.cli test-bybit
+
+# Live trading on Bybit Demo Trading (PAPER_MODE=true falls back to paper trading)
 python -m atomic_trader.cli live-trade --interval=10
 ```
 

@@ -1,13 +1,7 @@
 import asyncio
 import time
 import os
-import ssl
-import hmac
-import hashlib
 import json
-import urllib.request
-import urllib.parse
-import urllib.error
 import logging
 from colorama import Fore, Style
 from atomic_trader.risk_manager import RiskManager
@@ -18,72 +12,11 @@ import datetime
 
 load_dotenv()
 
-# SSL context for macOS certificate bypass
-_ssl_ctx = ssl.create_default_context()
-_ssl_ctx.check_hostname = False
-_ssl_ctx.verify_mode = ssl.CERT_NONE
+from atomic_trader.exchange.bybit_client import BybitClient
 
-BASE_URL = "https://demo-fapi.binance.com"
-
-
-def _sign_request(secret: str, params: dict) -> str:
-    query = urllib.parse.urlencode(params)
-    sig = hmac.new(secret.encode(), query.encode(), hashlib.sha256).hexdigest()
-    return f"{query}&signature={sig}"
-
-
-def _retry(func):
-    def wrapper(*args, **kwargs):
-        max_retries = 3
-        backoff = 1.0
-        for attempt in range(max_retries + 1):
-            try:
-                return func(*args, **kwargs)
-            except urllib.error.HTTPError as e:
-                if e.code in (408, 429, 500, 502, 503, 504) and attempt < max_retries:
-                    print(f"{Fore.YELLOW}[!] Binance API {e.code} error, retrying in {backoff}s...{Style.RESET_ALL}")
-                    time.sleep(backoff)
-                    backoff *= 2
-                    continue
-                body = e.read().decode() if hasattr(e, 'read') else str(e)
-                raise RuntimeError(f"Binance API {e.code}: {body}") from e
-            except Exception as e:
-                if attempt < max_retries:
-                    print(f"{Fore.YELLOW}[!] Network error {e}, retrying in {backoff}s...{Style.RESET_ALL}")
-                    time.sleep(backoff)
-                    backoff *= 2
-                    continue
-                raise
-    return wrapper
-
-
-@_retry
-def _get(api_key: str, secret: str, path: str, params: dict = None) -> dict:
-    params = params or {}
-    params["timestamp"] = int(time.time() * 1000)
-    params.setdefault("recvWindow", 10000)
-    query = _sign_request(secret, params)
-    url = f"{BASE_URL}{path}?{query}"
-    req = urllib.request.Request(url, headers={"X-MBX-APIKEY": api_key})
-    with urllib.request.urlopen(req, timeout=10, context=_ssl_ctx) as r:
-        return json.loads(r.read().decode())
-
-
-@_retry
-def _post(api_key: str, secret: str, path: str, params: dict = None) -> dict:
-    params = params or {}
-    params["timestamp"] = int(time.time() * 1000)
-    params.setdefault("recvWindow", 10000)
-    query = _sign_request(secret, params)
-    url = f"{BASE_URL}{path}"
-    data = query.encode()
-    req = urllib.request.Request(
-        url, data=data,
-        headers={"X-MBX-APIKEY": api_key, "Content-Type": "application/x-www-form-urlencoded"},
-        method="POST"
-    )
-    with urllib.request.urlopen(req, timeout=10, context=_ssl_ctx) as r:
-        return json.loads(r.read().decode())
+# Exchange calls are blocking (urllib); run them off the event loop.
+async def _call(func, *args, **kwargs):
+    return await asyncio.to_thread(func, *args, **kwargs)
 
 
 class AsyncLiveTrader:
@@ -93,11 +26,10 @@ class AsyncLiveTrader:
         self.risk_manager = RiskManager()
         self.symbols_to_track = ["BTCUSDT", "ETHUSDT", "SOLUSDT"]
 
-        self.api_key = os.getenv("BINANCE_API_KEY", "")
-        self.api_secret = os.getenv("BINANCE_API_SECRET", "")
+        self.exchange = BybitClient()
 
-        if not self.api_key or not self.api_secret:
-            print(f"{Fore.RED}[!] WARNING: BINANCE_API_KEY or BINANCE_API_SECRET not found in .env{Style.RESET_ALL}")
+        if not self.exchange.has_credentials:
+            print(f"{Fore.RED}[!] WARNING: BYBIT_API_KEY or BYBIT_API_SECRET not found in .env{Style.RESET_ALL}")
             print(f"{Fore.YELLOW}[!] Live trader requires demo API keys.{Style.RESET_ALL}")
 
         # Logger
@@ -394,59 +326,63 @@ class AsyncLiveTrader:
         await self._check_circuit_breakers()
 
     async def _sync_account_balance(self):
-        """Fetch actual USDT balance from Binance Futures and sync capital."""
+        """Fetch actual USDT balance from Bybit (Unified account) and sync capital."""
         try:
-            balances = await asyncio.to_thread(_get, self.api_key, self.api_secret, "/fapi/v2/balance")
-            for b in balances:
-                if b.get("asset") == "USDT":
-                    wallet_balance = float(b.get("balance", 10000.0))
-                    self.risk_manager.capital = wallet_balance
-                    self.risk_manager.daily_start_capital = wallet_balance
-                    print(f"{Fore.GREEN}[+] Synced Account Capital from Binance: ${wallet_balance:.2f}{Style.RESET_ALL}")
-                    return
+            balance = await _call(self.exchange.get_usdt_balance)
+            if balance is None:
+                print(f"{Fore.YELLOW}[!] No USDT balance found on Bybit, using default capital.{Style.RESET_ALL}")
+                return
+            self.risk_manager.capital = balance
+            self.risk_manager.daily_start_capital = balance
+            print(f"{Fore.GREEN}[+] Synced Account Capital from Bybit: ${balance:.2f}{Style.RESET_ALL}")
         except Exception as e:
-            print(f"{Fore.YELLOW}[!] Failed to sync account balance from Binance: {e}{Style.RESET_ALL}")
+            print(f"{Fore.YELLOW}[!] Failed to sync account balance from Bybit: {e}{Style.RESET_ALL}")
 
     async def _load_existing_positions(self):
-        """Startup routine: Load existing positions from Binance Testnet to prevent ghost positions.
+        """Startup routine: Load existing positions from Bybit to prevent ghost positions.
         Filter: Don't load positions that violate current regime (e.g., LONG in RISK_OFF)"""
         try:
-            account = await asyncio.to_thread(_get, self.api_key, self.api_secret, "/fapi/v2/positionRisk")
+            live_positions = await _call(self.exchange.get_positions)
         except Exception as e:
             print(f"{Fore.RED}[!] Could not load existing positions: {e}{Style.RESET_ALL}")
             return
 
         loaded_count = 0
-        skipped_count = 0
-        for p in account:
-            qty = float(p["positionAmt"])
-            if qty != 0:
-                symbol = p["symbol"]
-                direction = "LONG" if qty > 0 else "SHORT"
-                entry_price = float(p["entryPrice"])
+        for p in live_positions:
+            symbol = p["symbol"]
+            direction = p["direction"]
+            entry_price = p["entry_price"]
+            qty = p["qty"]
 
-                # Check regime alignment before loading
-                # In RISK_OFF: block LONGs (except BTCUSDT)
-                if self.risk_manager.regime == "RISK_OFF" and direction == "LONG" and symbol != "BTCUSDT":
-                    print(f"{Fore.YELLOW}[!] {symbol} {direction} violates current RISK_OFF regime. Loading and scheduling immediate liquidation!{Style.RESET_ALL}")
-                    sl = entry_price * 1.001 if direction == "LONG" else entry_price * 0.999
-                    tp = entry_price * 0.999 if direction == "LONG" else entry_price * 1.001
-                else:
-                    sl = entry_price * 0.98 if direction == "LONG" else entry_price * 1.02
-                    tp = entry_price * 1.05 if direction == "LONG" else entry_price * 0.95
+            # Check regime alignment before loading
+            # In RISK_OFF: block LONGs (except BTCUSDT)
+            if self.risk_manager.regime == "RISK_OFF" and direction == "LONG" and symbol != "BTCUSDT":
+                print(f"{Fore.YELLOW}[!] {symbol} {direction} violates current RISK_OFF regime. Loading and scheduling immediate liquidation!{Style.RESET_ALL}")
+                sl = entry_price * 1.001 if direction == "LONG" else entry_price * 0.999
+                tp = entry_price * 0.999 if direction == "LONG" else entry_price * 1.001
+            else:
+                sl = entry_price * 0.98 if direction == "LONG" else entry_price * 1.02
+                tp = entry_price * 1.05 if direction == "LONG" else entry_price * 0.95
 
-                self.risk_manager.positions[symbol] = {
-                    'direction': direction,
-                    'size': abs(qty),
-                    'entry_price': entry_price,
-                    'adds': 0,
-                    'pnl': float(p["unRealizedProfit"]),
-                    'order_id': 'pre-existing',
-                    'stop_loss': sl,
-                    'take_profit': tp
-                }
-                loaded_count += 1
-                print(f"{Fore.GREEN}[+] Loaded existing position: {symbol} {direction} Qty={abs(qty)} Entry=${entry_price:.2f}{Style.RESET_ALL}")
+            self.risk_manager.positions[symbol] = {
+                'direction': direction,
+                'size': qty,
+                'entry_price': entry_price,
+                'adds': 0,
+                'pnl': p["unrealized_pnl"],
+                'order_id': 'pre-existing',
+                'stop_loss': sl,
+                'take_profit': tp,
+                'initial_stop_loss': sl,
+                'initial_take_profit': tp,
+                'trailing_stop': sl,
+                'tp1_hit': False,
+                'tp2_hit': False,
+                'partial_closed': 0.0,
+                'breakeven_moved': False,
+            }
+            loaded_count += 1
+            print(f"{Fore.GREEN}[+] Loaded existing position: {symbol} {direction} Qty={qty} Entry=${entry_price:.2f}{Style.RESET_ALL}")
 
         if loaded_count > 0:
             print(f"{Fore.GREEN}[+] {loaded_count} existing positions loaded.{Style.RESET_ALL}")
@@ -455,23 +391,12 @@ class AsyncLiveTrader:
         """Exchange'de kapanmış pozisyonları local state'den temizle.
         Also syncs position sizes and detects partial closes/increases."""
         try:
-            account = await asyncio.to_thread(_get, self.api_key, self.api_secret, "/fapi/v2/positionRisk")
+            live_list = await _call(self.exchange.get_positions)
         except Exception as e:
             print(f"{Fore.YELLOW}[!] Reconcile failed: {e}{Style.RESET_ALL}")
             return
 
-        live_positions = {}
-        for p in account:
-            qty = float(p["positionAmt"])
-            if qty != 0:
-                live_positions[p["symbol"]] = {
-                    "qty": abs(qty),
-                    "direction": "LONG" if qty > 0 else "SHORT",
-                    "entry_price": float(p["entryPrice"]),
-                    "unrealized_pnl": float(p["unRealizedProfit"]),
-                    "leverage": int(p.get("leverage", 1)),
-                    "liq_price": float(p.get("liquidationPrice", 0) or 0),
-                }
+        live_positions = {p["symbol"]: p for p in live_list}
 
         local_positions = self.risk_manager.positions
 
@@ -863,65 +788,38 @@ class AsyncLiveTrader:
                 pos['tp2_hit'] = True
 
     async def _execute_order(self, symbol, direction, size, price, stop_loss, take_profit):
-        side = "BUY" if direction == "LONG" else "SELL"
-        sl_side = "SELL" if direction == "LONG" else "BUY"
-
-        precision_map = {"BTCUSDT": 3, "ETHUSDT": 3, "SOLUSDT": 0}
-        precision = precision_map.get(symbol, 3)
-        qty = round(size, precision)
-        if precision == 0:
-            qty = max(1, int(qty))
+        qty = await _call(self.exchange.round_qty, symbol, size)
         if qty <= 0:
-            print(f"{Fore.YELLOW}[!] Skipping {symbol}: qty too small ({qty}){Style.RESET_ALL}")
+            print(f"{Fore.YELLOW}[!] Skipping {symbol}: qty {size:.6f} below Bybit minimum{Style.RESET_ALL}")
             return
 
         try:
-            lev_resp = await asyncio.to_thread(_post, self.api_key, self.api_secret, "/fapi/v1/leverage",
-                  {"symbol": symbol, "leverage": 1})
-            print(f"{Fore.CYAN}[i] Leverage response for {symbol}: {lev_resp}{Style.RESET_ALL}")
+            await _call(self.exchange.set_leverage, symbol, 1)
         except Exception as e:
             print(f"{Fore.RED}[!] Leverage set FAILED for {symbol}: {e}{Style.RESET_ALL}")
 
         try:
-            order = await asyncio.to_thread(_post, self.api_key, self.api_secret, "/fapi/v1/order", {
-                "symbol": symbol, "side": side, "type": "MARKET", "quantity": qty
-            })
+            order_id = await _call(self.exchange.market_order, symbol, direction, qty)
         except Exception as e:
-            # ARTIK sahte pozisyon YARATMIYORUZ — gerçek hatayı gösterip çıkıyoruz.
-            # Bir sonraki tick'te tekrar denenecek.
+            # Don't create a phantom position — report the error and retry next tick.
             print(f"{Fore.RED}[ERROR] Market order failed for {symbol}: {e}{Style.RESET_ALL}")
             return
 
-        order_id = order.get("orderId", "?")
-        status = order.get("status", "")
-        filled_qty = float(order.get("executedQty", 0) or 0)
-
-        if status not in ("FILLED", "PARTIALLY_FILLED", "NEW"):
-            print(f"{Fore.RED}[ERROR] Order #{order_id} failed (status={status}). Not recording position.{Style.RESET_ALL}")
-            return
-
-        # Binance testnet MARKET orders sometimes return NEW and 0 filled qty initially.
-        if filled_qty <= 0 and status == "NEW":
-            filled_qty = qty
-
-        avg_price = float(order.get("avgPrice", 0) or 0)
-        if avg_price <= 0:
-            avg_price = price
+        # Bybit's create-order response has no fill info; read the real fill from the position.
+        filled_qty, avg_price = qty, price
+        try:
+            for p in await _call(self.exchange.get_positions, symbol):
+                filled_qty, avg_price = p["qty"], p["entry_price"] or price
+                print(f"{Fore.CYAN}[i] {symbol} leverage={p['leverage']:g} liq_price=${p['liq_price']:.2f}{Style.RESET_ALL}")
+        except Exception as e:
+            print(f"{Fore.YELLOW}[!] Could not verify fill for {symbol}: {e}{Style.RESET_ALL}")
 
         print(f"{Fore.GREEN}[✓] Market order placed: #{order_id} qty={filled_qty} @ ~${avg_price:.2f}{Style.RESET_ALL}")
 
-        try:
-            risk = await asyncio.to_thread(_get, self.api_key, self.api_secret, "/fapi/v2/positionRisk", {"symbol": symbol})
-            for p in risk:
-                if float(p.get("positionAmt", 0)) != 0:
-                    print(f"{Fore.CYAN}[i] {symbol} GERÇEK leverage={p.get('leverage')} liq_price=${p.get('liquidationPrice')}{Style.RESET_ALL}")
-        except Exception as e:
-            print(f"{Fore.YELLOW}[!] Position risk doğrulanamadı: {e}{Style.RESET_ALL}")
-
         self.risk_manager.positions[symbol] = {
             'direction': direction,
-            'size': filled_qty,       # gerçek fill miktarı
-            'entry_price': avg_price, # gerçek fill fiyatı
+            'size': filled_qty,
+            'entry_price': avg_price,
             'adds': 0,
             'pnl': 0.0,
             'order_id': order_id,
@@ -933,66 +831,29 @@ class AsyncLiveTrader:
             'trailing_stop': stop_loss,
             'tp1_hit': False,
             'tp2_hit': False,
-            'partial_closed': 0.0,    # Amount of position closed via partial TP
+            'partial_closed': 0.0,
             'breakeven_moved': False,
         }
 
-        sl_ok = False
+        # Exchange-side SL/TP as a backstop in case the bot goes offline.
+        # Software SL/TP (incl. trailing + partial TPs) remains the primary exit logic.
         try:
-            # Use Algo Order API for STOP_MARKET (Binance requires /fapi/v1/algo/order)
-            await asyncio.to_thread(_post, self.api_key, self.api_secret, "/fapi/v1/algo/order", {
-                "symbol": symbol,
-                "side": sl_side,
-                "type": "STOP_LOSS",  # Algo order type for stop loss
-                "stopPrice": f"{stop_loss:.2f}",
-                "quantity": qty,
-                "reduceOnly": "true"
-            })
-            sl_ok = True
-            print(f"{Fore.GREEN}[✓] Stop Loss placed @ ${stop_loss:.2f}{Style.RESET_ALL}")
+            await _call(self.exchange.set_trading_stop, symbol, stop_loss, take_profit)
+            print(f"{Fore.GREEN}[✓] Exchange backstop set — SL ${stop_loss:.2f} | TP ${take_profit:.2f}{Style.RESET_ALL}")
         except Exception as e:
-            msg = str(e)
-            if "-5000" in msg or "-4120" in msg:
-                print(f"{Fore.CYAN}[i] Borsa SL/TP desteklenmiyor (Testnet). Yazılımsal SL devrede.{Style.RESET_ALL}")
-            else:
-                print(f"{Fore.RED}[!!!] SL FAILED: {e}{Style.RESET_ALL}")
-
-        if not sl_ok:
-            pass # We rely on software SL/TP which we know works
-
-        try:
-            # Use Algo Order API for TAKE_PROFIT_MARKET
-            await asyncio.to_thread(_post, self.api_key, self.api_secret, "/fapi/v1/algo/order", {
-                "symbol": symbol,
-                "side": sl_side,  # Same side as SL (opposite of position direction)
-                "type": "TAKE_PROFIT",  # Algo order type for take profit
-                "stopPrice": f"{take_profit:.2f}",
-                "quantity": qty,
-                "reduceOnly": "true"
-            })
-            print(f"{Fore.GREEN}[✓] Take Profit placed @ ${take_profit:.2f}{Style.RESET_ALL}")
-        except Exception as e:
-            msg = str(e)
-            if "-5000" not in msg and "-4120" not in msg:
-                print(f"{Fore.YELLOW}[!] TP failed: {e}{Style.RESET_ALL}")
+            print(f"{Fore.YELLOW}[!] Exchange SL/TP not set ({e}). Software SL/TP active.{Style.RESET_ALL}")
 
     async def _close_position(self, symbol, pos, current_price, reason="MARKET_CLOSE"):
         direction = pos['direction']
-        close_side = "SELL" if direction == "LONG" else "BUY"
+        close_direction = "SHORT" if direction == "LONG" else "LONG"
         qty = pos['size']
 
         try:
-            order = await asyncio.to_thread(_post, self.api_key, self.api_secret, "/fapi/v1/order", {
-                "symbol": symbol,
-                "side": close_side,
-                "type": "MARKET",
-                "quantity": qty,
-                "reduceOnly": "true",
-            })
-            print(f"{Fore.GREEN}[✓] Position closed: {symbol} #{order.get('orderId','?')}{Style.RESET_ALL}")
+            order_id = await _call(self.exchange.market_order, symbol, close_direction, qty, True)
+            print(f"{Fore.GREEN}[✓] Position closed: {symbol} #{order_id}{Style.RESET_ALL}")
         except Exception as e:
             print(f"{Fore.RED}[ERROR] Failed to close {symbol} position: {e}{Style.RESET_ALL}")
-            return  # borsa tarafında hâlâ açık, tekrar denenecek
+            return  # still open on the exchange, will retry next tick
 
         realized_pnl = pos.get('pnl', 0.0)
         self.risk_manager.update_capital_after_trade(realized_pnl)
@@ -1003,37 +864,34 @@ class AsyncLiveTrader:
     async def _partial_close_position(self, symbol: str, pos: dict, close_qty: float, current_price: float, reason: str):
         """Close a portion of the position."""
         direction = pos['direction']
-        close_side = "SELL" if direction == "LONG" else "BUY"
+        close_direction = "SHORT" if direction == "LONG" else "LONG"
         entry_price = pos.get('entry_price', current_price)
 
-        # Calculate PnL for the portion being closed
+        # Bybit rejects quantities that are not a multiple of the qty step.
+        if close_qty < pos.get('size', 0):
+            close_qty = await _call(self.exchange.round_qty, symbol, close_qty)
+            if close_qty <= 0:
+                print(f"{Fore.YELLOW}[!] {symbol} partial close skipped: qty below Bybit minimum{Style.RESET_ALL}")
+                return
+
         if direction == 'LONG':
             partial_pnl = (current_price - entry_price) * close_qty
         else:
             partial_pnl = (entry_price - current_price) * close_qty
 
         try:
-            order = await asyncio.to_thread(_post, self.api_key, self.api_secret, "/fapi/v1/order", {
-                "symbol": symbol,
-                "side": close_side,
-                "type": "MARKET",
-                "quantity": close_qty,
-                "reduceOnly": "true",
-            })
-            print(f"{Fore.GREEN}[✓] Partial close: {symbol} qty={close_qty:.4f} @ ${current_price:.2f} (#{order.get('orderId','?')}){Style.RESET_ALL}")
+            order_id = await _call(self.exchange.market_order, symbol, close_direction, close_qty, True)
+            print(f"{Fore.GREEN}[✓] Partial close: {symbol} qty={close_qty:.4f} @ ${current_price:.2f} (#{order_id}){Style.RESET_ALL}")
         except Exception as e:
             print(f"{Fore.RED}[ERROR] Failed to partially close {symbol}: {e}{Style.RESET_ALL}")
             return
 
         # Update position size and realized PnL
         pos['size'] -= close_qty
-        pos['partial_closed'] += close_qty
+        pos['partial_closed'] = pos.get('partial_closed', 0.0) + close_qty
         pos['pnl'] = pos.get('pnl', 0) - partial_pnl  # Adjust unrealized PnL
 
-        # Update capital with realized PnL from partial close
         self.risk_manager.update_capital_after_trade(partial_pnl)
-
-        # Log partial close
         self._log_trade(symbol, pos, partial_pnl, reason=reason)
         print(f"{Fore.CYAN}[PARTIAL] {symbol} Realized PnL: ${partial_pnl:.2f} | Remaining Size: {pos['size']:.4f} | New Capital: ${self.risk_manager.capital:.2f}{Style.RESET_ALL}")
 
