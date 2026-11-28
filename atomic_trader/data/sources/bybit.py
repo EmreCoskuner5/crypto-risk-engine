@@ -220,28 +220,25 @@ class BybitSource(DataSourceBase):
         )
 
     def _parse_orderbook(self, symbol: str, d: dict[str, Any]) -> DataEvent | None:
-        bids = [(float(p), float(q)) for p, q in d.get("b", [])[:10] if float(q) > 0]
-        asks = [(float(p), float(q)) for p, q in d.get("a", [])[:10] if float(q) > 0]
+        bids = [(float(p), float(q)) for p, q in d.get("b", [])[:1] if float(q) > 0]
+        asks = [(float(p), float(q)) for p, q in d.get("a", [])[:1] if float(q) > 0]
         if not bids or not asks:
             return None
 
-        bid_vol = sum(q for _, q in bids)
-        ask_vol = sum(q for _, q in asks)
-        total = bid_vol + ask_vol
-        obi = (bid_vol - ask_vol) / total if total > 0 else 0.0
-
+        # Emit best bid/ask and spread only.
+        # OBI is intentionally NOT emitted from Bybit: Binance's 20-level
+        # order book (~1 event/s) is the authoritative OBI source. Bybit's
+        # orderbook.1 stream sends ~100 single-level events/s and would
+        # overwrite the more meaningful Binance OBI on every tick.
         return DataEvent(
             source="bybit",
             event_type="orderbook",
             symbol=symbol,
             timestamp=datetime.now(timezone.utc),
             data={
-                "obi": round(obi, 6),
-                "best_bid": bids[0][0],
-                "best_ask": asks[0][0],
-                "spread": asks[0][0] - bids[0][0],
-                "bid_volume": round(bid_vol, 4),
-                "ask_volume": round(ask_vol, 4),
+                "bybit_best_bid": bids[0][0],
+                "bybit_best_ask": asks[0][0],
+                "bybit_spread": asks[0][0] - bids[0][0],
             },
         )
 

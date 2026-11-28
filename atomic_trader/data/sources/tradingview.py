@@ -111,9 +111,15 @@ class TradingViewSource(DataSourceBase):
         # ── Volatility Regime ─────────────────────────────────────────────────
         bb_upper = float(indicators.get("BB.upper") or 0)
         bb_lower = float(indicators.get("BB.lower") or 0)
-        bb_mid   = float(indicators.get("BB.basis") or 1)
-        bb_width = (bb_upper - bb_lower) / bb_mid if bb_mid else 0
+        # BB.basis is not always present in tradingview_ta output.
+        # Fall back to the midpoint of the bands (mathematically equivalent
+        # to the 20-period SMA that Bollinger Bands are based on).
+        bb_mid = float(indicators.get("BB.basis") or 0)
+        if not bb_mid and bb_upper and bb_lower:
+            bb_mid = (bb_upper + bb_lower) / 2
+        # bb_width is a normalised ratio (not dollar value)
         # 0 = low vol, 1 = medium, 2 = high vol
+        bb_width = (bb_upper - bb_lower) / bb_mid if bb_mid > 0.001 else 0
         if bb_width > 0.05:
             vol_regime = 2
         elif bb_width > 0.025:

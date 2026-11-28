@@ -25,3 +25,4 @@ __pycache__/
 # Trade logs and data (Optional but recommended to keep private)
 *.csv
 *.log
+llm-wiki-agent/

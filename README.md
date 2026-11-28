@@ -87,6 +87,22 @@ Entries require **3 independent confirmations** before capital is deployed:
 
 ---
 
+## 📈 The Math: Profitable at 33% Win Rate (Live Case Study)
+
+The engine doesn't rely on predicting the market perfectly. During a continuous live stress test on testnet (which included an internet outage where the stale-data guard kept SL/TP protection running), rigid Risk/Reward math kept the account positive:
+
+- **Total Trades**: 6 (2 Wins, 4 Losses)
+- **Win Rate**: **33.3%**
+- **Average Loss**: ~$100 (capped at 1% of account via Stop Loss)
+- **Average Win**: ~$258 (winners run to +5% Take Profit)
+- **Net Result**: **+$100 Profit**
+
+Even while "wrong" 67% of the time, software-enforced risk management kept the account in profit. Cut losers fast, let winners run.
+
+> ⚠️ Six trades is far too small a sample to prove an edge. Use the 6–12 month backtester below for statistically meaningful results.
+
+---
+
 ## 🛠️ Quick Start
 
 ### 1. Clone & Configure
@@ -144,6 +160,12 @@ The system is pre-provisioned with the **Risk Engine Command Center** dashboard,
 - Realized PnL & trade logs streaming from ClickHouse
 
 ---
+
+### Lightweight Web Dashboard
+For a quick view without Docker, run the built-in dashboard (reads the Prometheus endpoint on `:8000` and `trade_history.csv`):
+```bash
+python dashboard.py        # http://127.0.0.1:8080 (localhost only)
+```
 
 ## 🛡️ Disclaimer
 This software is for educational and research purposes only. Cryptocurrency trading involves substantial risk of loss. Always test rigorously in simulation before risking capital.

@@ -686,6 +686,51 @@ class AsyncLiveTrader:
         if not latest:
             return
 
+        current_price = latest.get("price")
+        if not current_price:
+            return
+
+        # ── ALWAYS manage existing positions, even with stale data ───────────
+        # The last known price is the best information available; if the feed
+        # drops (e.g. internet outage) SL/TP must still be able to fire.
+        # Update PnL for existing positions
+        if symbol in self.risk_manager.positions:
+            pos = self.risk_manager.positions[symbol]
+            direction = pos.get('direction', 'LONG')
+            if direction == 'LONG':
+                pos['pnl'] = (current_price - pos['entry_price']) * pos['size']
+            else:
+                pos['pnl'] = (pos['entry_price'] - current_price) * pos['size']
+
+            pnl_color = Fore.GREEN if pos['pnl'] >= 0 else Fore.RED
+            sl_display = pos.get('stop_loss') or pos.get('trailing_stop')
+            print(f"{Fore.YELLOW}[POS]{Style.RESET_ALL} {symbol}: {direction} | Entry ${pos['entry_price']:.2f} | Current ${current_price:.2f} | PnL: {pnl_color}${pos['pnl']:.2f} | SL: ${sl_display:.2f} | TP: ${pos.get('take_profit', 0):.2f}")
+
+            # ── Trailing Stop & Partial Take Profit Logic ────────────────────
+            await self._manage_trailing_and_partial_tp(symbol, pos, current_price, direction)
+
+            # Fully closed by partial TPs (TP2) — nothing left to manage
+            if pos.get('size', 0) <= 0:
+                self.risk_manager.positions.pop(symbol, None)
+                return
+
+            # ── Software-managed SL/TP ──────────────────────────────
+            sl = pos.get('trailing_stop') or pos.get('stop_loss')
+            tp = pos.get('take_profit')
+            hit_sl = hit_tp = False
+            if sl is not None:
+                hit_sl = (current_price <= sl) if direction == 'LONG' else (current_price >= sl)
+            if tp is not None:
+                hit_tp = (current_price >= tp) if direction == 'LONG' else (current_price <= tp)
+
+            if hit_sl or hit_tp:
+                reason = "STOP LOSS" if hit_sl else "TAKE PROFIT"
+                print(f"{Fore.MAGENTA}[EXIT] {symbol} hit {reason} @ ${current_price:.2f} — closing position{Style.RESET_ALL}")
+                await self._close_position(symbol, pos, current_price, reason=reason)
+            return
+
+
+        # ── Only open NEW positions when data is fresh ───────────────────────
         from datetime import datetime, timezone
         price_ts = latest.get("_price_ts")
         if not price_ts:
@@ -693,12 +738,53 @@ class AsyncLiveTrader:
 
         age = (datetime.now(timezone.utc) - price_ts).total_seconds()
         if age > 30:
-            print(f"{Fore.YELLOW}[!] {symbol} PRICE verisi {age:.0f}sn eski — tick atlanıyor{Style.RESET_ALL}")
+            print(f"{Fore.YELLOW}[!] {symbol} PRICE verisi {age:.0f}sn eski — yeni pozisyon açılmıyor{Style.RESET_ALL}")
             return
 
-        current_price = latest.get("price")
-        if not current_price:
-            return
+        # 3+ Confirmations using LIVE REAL-TIME DATA
+        confirmations = 0
+        vol_regime = latest.get("vol_regime", 1)
+        obi = latest.get("obi", 0)
+        trend_regime = latest.get("trend_regime", 0)
+
+        # Determine direction based on Trend and OBI alignment
+        direction = None
+        if trend_regime > 0 and obi > 0.05:
+            direction = "LONG"
+        elif trend_regime < 0 and obi < -0.05:
+            direction = "SHORT"
+
+        # 1. Volatility Regime check (< 2 means low or medium volatility)
+        if vol_regime < 2:
+            confirmations += 1
+
+        # 2 & 3. Trend and OBI alignment check
+        if direction:
+            confirmations += 2
+
+        print(f"  🔍 {symbol:<8} | Price: ${current_price:.2f} | OBI: {obi:+.3f} | VolReg: {vol_regime} | TrendReg: {trend_regime} | Conf: {confirmations}/3")
+
+        if confirmations >= 3 and direction:
+            if direction == "LONG":
+                stop_loss = current_price * 0.98
+                take_profit = current_price * 1.05
+                expected_rr = (take_profit - current_price) / (current_price - stop_loss)
+            else:
+                stop_loss = current_price * 1.02
+                take_profit = current_price * 0.95
+                expected_rr = (current_price - take_profit) / (stop_loss - current_price)
+
+            can_open, reason = self.risk_manager.can_open_position(symbol, expected_rr, direction=direction)
+            if can_open:
+                # Pass feature_store for volatility-targeted sizing
+                size = self.risk_manager.calculate_position_size(
+                    symbol, current_price, stop_loss, feature_store=self.aggregator.store
+                )
+                if size > 0:
+                    print(f"{Fore.GREEN}[LIVE SIGNAL] Executing {direction} {symbol} @ ${current_price:.2f} (Size: {size:.4f}){Style.RESET_ALL}")
+                    await self._execute_order(symbol, direction, size, current_price, stop_loss, take_profit)
+            else:
+                print(f"{Fore.RED}[REJECTED]{Style.RESET_ALL} {symbol} {direction} rejected: {reason}")
 
     async def _manage_trailing_and_partial_tp(self, symbol: str, pos: dict, current_price: float, direction: str):
         """
@@ -775,82 +861,6 @@ class AsyncLiveTrader:
                 print(f"{Fore.CYAN}[PARTIAL TP2] {symbol} hit {r_multiple:.1f}R — closing remaining (@ ${current_price:.2f}){Style.RESET_ALL}")
                 await self._partial_close_position(symbol, pos, remaining_qty, current_price, reason="TP2_FULL")
                 pos['tp2_hit'] = True
-
-        # Update PnL for existing positions
-        if symbol in self.risk_manager.positions:
-            pos = self.risk_manager.positions[symbol]
-            direction = pos.get('direction', 'LONG')
-            if direction == 'LONG':
-                pos['pnl'] = (current_price - pos['entry_price']) * pos['size']
-            else:
-                pos['pnl'] = (pos['entry_price'] - current_price) * pos['size']
-
-            pnl_color = Fore.GREEN if pos['pnl'] >= 0 else Fore.RED
-            sl_display = pos.get('stop_loss') or pos.get('trailing_stop')
-            print(f"{Fore.YELLOW}[POS]{Style.RESET_ALL} {symbol}: {direction} | Entry ${pos['entry_price']:.2f} | Current ${current_price:.2f} | PnL: {pnl_color}${pos['pnl']:.2f} | SL: ${sl_display:.2f} | TP: ${pos.get('take_profit', 0):.2f}")
-
-            # ── Trailing Stop & Partial Take Profit Logic ────────────────────
-            await self._manage_trailing_and_partial_tp(symbol, pos, current_price, direction)
-
-            # ── Software-managed SL/TP ──────────────────────────────
-            sl = pos.get('trailing_stop') or pos.get('stop_loss')
-            tp = pos.get('take_profit')
-            hit_sl = hit_tp = False
-            if sl is not None:
-                hit_sl = (current_price <= sl) if direction == 'LONG' else (current_price >= sl)
-            if tp is not None:
-                hit_tp = (current_price >= tp) if direction == 'LONG' else (current_price <= tp)
-
-            if hit_sl or hit_tp:
-                reason = "STOP LOSS" if hit_sl else "TAKE PROFIT"
-                print(f"{Fore.MAGENTA}[EXIT] {symbol} hit {reason} @ ${current_price:.2f} — closing position{Style.RESET_ALL}")
-                await self._close_position(symbol, pos, current_price, reason=reason)
-            return
-
-        # 3+ Confirmations using LIVE REAL-TIME DATA
-        confirmations = 0
-        vol_regime = latest.get("vol_regime", 1)
-        obi = latest.get("obi", 0)
-        trend_regime = latest.get("trend_regime", 0)
-
-        # Determine direction based on Trend and OBI alignment
-        direction = None
-        if trend_regime > 0 and obi > 0.05:
-            direction = "LONG"
-        elif trend_regime < 0 and obi < -0.05:
-            direction = "SHORT"
-
-        # 1. Volatility Regime check (< 2 means low or medium volatility)
-        if vol_regime < 2:
-            confirmations += 1
-
-        # 2 & 3. Trend and OBI alignment check
-        if direction:
-            confirmations += 2
-
-        print(f"  🔍 {symbol:<8} | Price: ${current_price:.2f} | OBI: {obi:+.3f} | VolReg: {vol_regime} | TrendReg: {trend_regime} | Conf: {confirmations}/3")
-
-        if confirmations >= 3 and direction:
-            if direction == "LONG":
-                stop_loss = current_price * 0.98
-                take_profit = current_price * 1.05
-                expected_rr = (take_profit - current_price) / (current_price - stop_loss)
-            else:
-                stop_loss = current_price * 1.02
-                take_profit = current_price * 0.95
-                expected_rr = (current_price - take_profit) / (stop_loss - current_price)
-
-            can_open, reason = self.risk_manager.can_open_position(symbol, expected_rr, direction=direction)
-            if can_open:
-                # Pass feature_store for volatility-targeted sizing
-                size = self.risk_manager.calculate_position_size(
-                    symbol, current_price, stop_loss, feature_store=self.aggregator.store
-                )
-                if size > 0:
-                    print(f"{Fore.GREEN}[LIVE SIGNAL] Executing {direction} {symbol} @ ${current_price:.2f} (Size: {size:.4f}){Style.RESET_ALL}")
-                    await self._execute_order(symbol, direction, size, current_price, stop_loss, take_profit)
-            else:
-                print(f"{Fore.RED}[REJECTED]{Style.RESET_ALL} {symbol} {direction} rejected: {reason}")
 
     async def _execute_order(self, symbol, direction, size, price, stop_loss, take_profit):
         side = "BUY" if direction == "LONG" else "SELL"
