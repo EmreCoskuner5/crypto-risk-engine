@@ -7,7 +7,7 @@
 [![CI](https://github.com/EmreCoskuner5/crypto-risk-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/EmreCoskuner5/crypto-risk-engine/actions)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10+-3776AB?logo=python&logoColor=white)
 ![Exchange: Bybit V5](https://img.shields.io/badge/exchange-Bybit%20V5-F7A600)
-![Tests: 38 passing](https://img.shields.io/badge/tests-38%20passing-2ea44f)
+![Tests: 40 passing](https://img.shields.io/badge/tests-40%20passing-2ea44f)
 ![Status: research](https://img.shields.io/badge/status-research%20%C2%B7%20not%20profitable-lightgrey)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -189,7 +189,7 @@ Without Docker the bot still runs and logs trades to `trade_history.csv`.
 | `BYBIT_API_KEY` / `BYBIT_API_SECRET` | none | Bybit V5 credentials |
 | `BYBIT_BASE_URL` | `https://api-demo.bybit.com` | Demo · `api-testnet.bybit.com` · `api.bybit.com` (real money) |
 | `PAPER_MODE` | `false` | `true` = never send orders |
-| `COINGLASS_API_KEY` | none | Optional extra data source |
+| `COINGLASS_API_KEY` | none | Optional, paid API; source is skipped when unset (client still targets legacy v2) |
 
 ---
 
@@ -208,7 +208,7 @@ Want to test your own idea? Change the entry rules in `atomic_trader/backtest/en
 ## 🧪 Tests
 
 ```bash
-pytest -q tests/     # 38 passed
+pytest -q tests/     # 40 passed
 ```
 Covers risk sizing, daily resets, circuit breakers, signal confirmation, backtest mechanics and the Bybit client (request signing, payloads, quantity rounding, error codes).
 
