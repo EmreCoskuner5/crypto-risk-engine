@@ -62,6 +62,18 @@ class BybitClient:
     def has_credentials(self) -> bool:
         return bool(self.api_key and self.api_secret)
 
+    @property
+    def environment(self) -> str:
+        """Human-readable account type for the configured endpoint."""
+        host = self.base_url.lower()
+        if "api-demo" in host:
+            return "DEMO"
+        if "testnet" in host:
+            return "TESTNET"
+        if "api.bybit.com" in host or "api.bytick.com" in host:
+            return "MAINNET - REAL MONEY"
+        return "CUSTOM"
+
     # ── Low-level HTTP ────────────────────────────────────────────────────────
 
     def _sign(self, timestamp: str, payload: str) -> str:
