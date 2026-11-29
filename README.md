@@ -7,7 +7,7 @@
 [![CI](https://github.com/EmreCoskuner5/crypto-risk-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/EmreCoskuner5/crypto-risk-engine/actions)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10+-3776AB?logo=python&logoColor=white)
 ![Exchange: Bybit V5](https://img.shields.io/badge/exchange-Bybit%20V5-F7A600)
-![Tests: 43 passing](https://img.shields.io/badge/tests-43%20passing-2ea44f)
+![Tests: 47 passing](https://img.shields.io/badge/tests-47%20passing-2ea44f)
 ![Status: research](https://img.shields.io/badge/status-research%20%C2%B7%20not%20profitable-lightgrey)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -199,6 +199,7 @@ Without Docker the bot still runs and logs trades to `trade_history.csv`.
 python scripts/analysis/performance_report.py --months 12 --sims 300   # ~2 min, writes docs/performance/report.json
 pip install matplotlib && python scripts/analysis/make_charts.py       # regenerates the charts above
 python -m atomic_trader.cli backtest --months=12 --symbol=SOLUSDT      # single-asset backtest
+python scripts/analysis/live_review.py --since 2026-11-29             # live/demo review: Bybit net PnL + trade journal (read-only)
 ```
 
 Want to test your own idea? Change the entry rules in `atomic_trader/backtest/engine.py` (and the matching block in `live_trader.py`), rerun the report, and check one thing first: **does the win-rate interval clear the break-even line?**
@@ -208,7 +209,7 @@ Want to test your own idea? Change the entry rules in `atomic_trader/backtest/en
 ## 🧪 Tests
 
 ```bash
-pytest -q tests/     # 43 passed
+pytest -q tests/     # 47 passed
 ```
 Covers risk sizing, daily resets, circuit breakers, signal confirmation, backtest mechanics and the Bybit client (request signing, payloads, quantity rounding, error codes).
 
@@ -226,7 +227,7 @@ atomic_trader/
 ├── paper_trader.py
 └── cli.py
 scripts/
-├── analysis/        # performance_report.py, make_charts.py
+├── analysis/        # performance_report.py, make_charts.py, live_review.py
 └── utils/           # set_bybit_keys.py, check_pnl.py, close_ghosts.py
 docs/performance/    # report.json + README charts
 ```
