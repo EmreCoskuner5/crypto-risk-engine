@@ -108,3 +108,29 @@ def test_round_qty_uses_step_and_minimum(symbol, qty, expected):
 ])
 def test_environment_label(url, env):
     assert BybitClient(api_key="k", api_secret="s", base_url=url).environment == env
+
+
+def test_closed_pnl_walks_7_day_windows_and_pages():
+    c = _client()
+    calls = []
+
+    def fake_get(path, params):
+        calls.append(dict(params))
+        if params.get("cursor") == "p2":
+            return {"list": [{"symbol": "ETHUSDT", "side": "Sell", "closedSize": "0.5", "avgEntryPrice": "1600",
+                              "avgExitPrice": "1650", "closedPnl": "24.1", "openFee": "0.4", "closeFee": "0.5",
+                              "orderId": "b", "createdTime": "2", "updatedTime": "2"}]}
+        if params["startTime"] == 0:
+            return {"list": [{"symbol": "BTCUSDT", "side": "Buy", "closedSize": "0.01", "avgEntryPrice": "60000",
+                              "avgExitPrice": "59000", "closedPnl": "9.3", "openFee": "0.3", "closeFee": "0.3",
+                              "orderId": "a", "createdTime": "1", "updatedTime": "1"}],
+                    "nextPageCursor": "p2"}
+        return {"list": []}
+
+    c.get = fake_get
+    day = 24 * 3600 * 1000
+    rows = c.get_closed_pnl(0, 10 * day)
+    assert [r["order_id"] for r in rows] == ["a", "b"]
+    assert rows[0]["closed_pnl"] == 9.3 and rows[1]["close_fee"] == 0.5
+    windows = sorted({(p["startTime"], p["endTime"]) for p in calls})
+    assert windows == [(0, 7 * day - 1), (7 * day, 10 * day)]

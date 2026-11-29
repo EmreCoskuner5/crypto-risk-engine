@@ -13,6 +13,7 @@ import datetime
 load_dotenv()
 
 from atomic_trader.exchange.bybit_client import BybitClient
+from atomic_trader.journal import TradeJournal, new_trade_id, update_excursion
 
 # Exchange calls are blocking (urllib); run them off the event loop.
 async def _call(func, *args, **kwargs):
@@ -33,6 +34,7 @@ class AsyncLiveTrader:
         self.symbols_to_track = ["BTCUSDT", "ETHUSDT", "SOLUSDT"]
 
         self.exchange = BybitClient()
+        self.journal = TradeJournal()
 
         if not self.exchange.has_credentials:
             print(f"{Fore.RED}[!] WARNING: BYBIT_API_KEY or BYBIT_API_SECRET not found in .env{Style.RESET_ALL}")
@@ -388,6 +390,8 @@ class AsyncLiveTrader:
                 'tp2_hit': False,
                 'partial_closed': 0.0,
                 'breakeven_moved': False,
+                'trade_id': new_trade_id(symbol),
+                'loaded_from_exchange': True,
             }
             loaded_count += 1
             print(f"{Fore.GREEN}[+] Loaded existing position: {symbol} {direction} Qty={qty} Entry=${entry_price:.2f}{Style.RESET_ALL}")
@@ -414,7 +418,7 @@ class AsyncLiveTrader:
                 closed = local_positions.pop(symbol)
                 realized_pnl = closed.get('pnl', 0.0)
                 self.risk_manager.update_capital_after_trade(realized_pnl)
-                self._log_trade(symbol, closed, realized_pnl, reason="EXCHANGE_CLOSED")
+                self._log_trade(symbol, closed, realized_pnl, reason="EXCHANGE_CLOSED", qty=closed.get('size'))
                 print(f"{Fore.MAGENTA}[CLOSED] {symbol} position closed on exchange. "
                       f"Realized PnL: ${realized_pnl:.2f} | New Capital: ${self.risk_manager.capital:.2f}{Style.RESET_ALL}")
             else:
@@ -435,7 +439,7 @@ class AsyncLiveTrader:
                     local["pnl"] = live["unrealized_pnl"]  # Use exchange PnL as source of truth
 
                     self.risk_manager.update_capital_after_trade(partial_pnl)
-                    self._log_trade(symbol, local, partial_pnl, reason="PARTIAL_CLOSE_SYNC")
+                    self._log_trade(symbol, local, partial_pnl, reason="PARTIAL_CLOSE_SYNC", qty=reduction, partial=True)
                     print(f"{Fore.CYAN}[SYNC] {symbol} partial close detected: -{reduction:.4f} "
                           f"(Exchange PnL: ${live['unrealized_pnl']:.2f}){Style.RESET_ALL}")
 
@@ -637,6 +641,7 @@ class AsyncLiveTrader:
                 pos['pnl'] = (current_price - pos['entry_price']) * pos['size']
             else:
                 pos['pnl'] = (pos['entry_price'] - current_price) * pos['size']
+            update_excursion(pos, current_price)
 
             pnl_color = Fore.GREEN if pos['pnl'] >= 0 else Fore.RED
             sl_display = pos.get('stop_loss') or pos.get('trailing_stop')
@@ -718,7 +723,14 @@ class AsyncLiveTrader:
                 )
                 if size > 0:
                     print(f"{Fore.GREEN}[LIVE SIGNAL] Executing {direction} {symbol} @ ${current_price:.2f} (Size: {size:.4f}){Style.RESET_ALL}")
-                    await self._execute_order(symbol, direction, size, current_price, stop_loss, take_profit)
+                    context = {
+                        'regime': self.risk_manager.regime,
+                        'regime_score': round(getattr(self, '_regime_score', 0.0), 3),
+                        'obi': obi, 'vol_regime': vol_regime, 'trend_regime': trend_regime,
+                        'atr': store.get_atr(symbol, period=14),
+                        'signal_price': current_price, 'requested_size': size,
+                    }
+                    await self._execute_order(symbol, direction, size, current_price, stop_loss, take_profit, context=context)
             else:
                 print(f"{Fore.RED}[REJECTED]{Style.RESET_ALL} {symbol} {direction} rejected: {reason}")
 
@@ -798,7 +810,7 @@ class AsyncLiveTrader:
                 await self._partial_close_position(symbol, pos, remaining_qty, current_price, reason="TP2_FULL")
                 pos['tp2_hit'] = True
 
-    async def _execute_order(self, symbol, direction, size, price, stop_loss, take_profit):
+    async def _execute_order(self, symbol, direction, size, price, stop_loss, take_profit, context=None):
         qty = await _call(self.exchange.round_qty, symbol, size)
         if qty <= 0:
             print(f"{Fore.YELLOW}[!] Skipping {symbol}: qty {size:.6f} below Bybit minimum{Style.RESET_ALL}")
@@ -844,7 +856,11 @@ class AsyncLiveTrader:
             'tp2_hit': False,
             'partial_closed': 0.0,
             'breakeven_moved': False,
+            'trade_id': new_trade_id(symbol),
+            'opened_at': time.time(),
         }
+        self.journal.entry(self.risk_manager.positions[symbol]['trade_id'], symbol,
+                           self.risk_manager.positions[symbol], context or {})
 
         # Exchange-side SL/TP as a backstop in case the bot goes offline.
         # Software SL/TP (incl. trailing + partial TPs) remains the primary exit logic.
@@ -869,7 +885,7 @@ class AsyncLiveTrader:
         realized_pnl = pos.get('pnl', 0.0)
         self.risk_manager.update_capital_after_trade(realized_pnl)
         del self.risk_manager.positions[symbol]
-        self._log_trade(symbol, pos, realized_pnl, reason=reason)
+        self._log_trade(symbol, pos, realized_pnl, reason=reason, qty=qty, exit_price=current_price)
         print(f"{Fore.CYAN}[CAPITAL] Realized PnL: ${realized_pnl:.2f} | New Capital: ${self.risk_manager.capital:.2f}{Style.RESET_ALL}")
 
     async def _reduce_once(self, symbol: str, pos: dict, fraction: float, current_price: float, reason: str):
@@ -923,11 +939,15 @@ class AsyncLiveTrader:
         pos['pnl'] = pos.get('pnl', 0) - partial_pnl  # Adjust unrealized PnL
 
         self.risk_manager.update_capital_after_trade(partial_pnl)
-        self._log_trade(symbol, pos, partial_pnl, reason=reason)
+        self._log_trade(symbol, pos, partial_pnl, reason=reason, qty=close_qty, exit_price=current_price, partial=True)
         print(f"{Fore.CYAN}[PARTIAL] {symbol} Realized PnL: ${partial_pnl:.2f} | Remaining Size: {pos['size']:.4f} | New Capital: ${self.risk_manager.capital:.2f}{Style.RESET_ALL}")
         return True
 
-    def _log_trade(self, symbol, pos, realized_pnl, reason="CLOSED"):
+    def _log_trade(self, symbol, pos, realized_pnl, reason="CLOSED", qty=None, exit_price=None, partial=False):
+        journal = getattr(self, 'journal', None)
+        if journal is not None:
+            journal.exit(symbol, pos, qty if qty is not None else pos.get('size', 0),
+                         realized_pnl, reason, exit_price, partial)
         # Log to local CSV as backup
         import csv
         import datetime

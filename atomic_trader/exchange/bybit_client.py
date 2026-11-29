@@ -147,6 +147,46 @@ class BybitClient:
                     return float(coin.get("walletBalance") or 0)
         return None
 
+    def get_closed_pnl(self, start_ms: int, end_ms: int, symbol: str | None = None) -> list[dict[str, Any]]:
+        """Realised PnL records (net of trading fees) between two timestamps.
+
+        Bybit limits each query to a 7-day window and 100 rows per page, so this
+        walks the range in 7-day slices and follows the pagination cursor.
+        """
+        week = 7 * 24 * 3600 * 1000
+        rows: list[dict[str, Any]] = []
+        lo = start_ms
+        while lo < end_ms:
+            hi = min(lo + week - 1, end_ms)
+            cursor = ""
+            while True:
+                params: dict[str, Any] = {"category": "linear", "startTime": lo, "endTime": hi, "limit": 100}
+                if symbol:
+                    params["symbol"] = symbol
+                if cursor:
+                    params["cursor"] = cursor
+                result = self.get("/v5/position/closed-pnl", params)
+                for r in result.get("list", []):
+                    rows.append({
+                        "symbol": r.get("symbol"),
+                        "side": r.get("side"),  # side of the CLOSING order
+                        "qty": float(r.get("closedSize") or 0),
+                        "entry_price": float(r.get("avgEntryPrice") or 0),
+                        "exit_price": float(r.get("avgExitPrice") or 0),
+                        "closed_pnl": float(r.get("closedPnl") or 0),
+                        "open_fee": float(r.get("openFee") or 0),
+                        "close_fee": float(r.get("closeFee") or 0),
+                        "order_id": r.get("orderId"),
+                        "created_ms": int(r.get("createdTime") or 0),
+                        "updated_ms": int(r.get("updatedTime") or 0),
+                    })
+                cursor = result.get("nextPageCursor") or ""
+                if not cursor:
+                    break
+            lo = hi + 1
+        rows.sort(key=lambda r: r["updated_ms"])
+        return rows
+
     def get_positions(self, symbol: str | None = None) -> list[dict[str, Any]]:
         """Open linear positions, normalised to a common shape."""
         params = {"category": CATEGORY}
