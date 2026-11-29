@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import signal
 from datetime import datetime, timezone
 
@@ -111,7 +112,7 @@ def build_default_aggregator(
 ) -> DataAggregator:
     """
     Factory function: creates a fully wired DataAggregator with all sources.
-    CoinGlass is included but disabled automatically if COINGLASS_API_KEY is missing.
+    CoinGlass (paid API) is only added when COINGLASS_API_KEY is set.
     """
     from atomic_trader.data.sources import (
         BinanceSource,
@@ -127,7 +128,8 @@ def build_default_aggregator(
     agg = DataAggregator()
     agg.add_source(BinanceSource(symbols=crypto))
     agg.add_source(BybitSource(symbols=[s for s in crypto if s in ["BTCUSDT", "ETHUSDT"]]))
-    agg.add_source(CoinglassSource(symbols=[s.replace("USDT", "") for s in crypto]))
+    if os.getenv("COINGLASS_API_KEY"):
+        agg.add_source(CoinglassSource(symbols=[s.replace("USDT", "") for s in crypto]))
     agg.add_source(TradingViewSource(include_equity=True))
     agg.add_source(YFinanceSource(symbols=equity))
     return agg

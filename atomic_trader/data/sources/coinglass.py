@@ -21,8 +21,10 @@ class CoinglassSource(DataSourceBase):
     Requires COINGLASS_API_KEY in environment.
     If no key is set, this source is silently skipped.
 
-    Free tier: https://www.coinglass.com/pricing
-    Sign up → API Keys → Copy key → add to .env as COINGLASS_API_KEY=xxx
+    Paid API (no free plan as of 2026): https://www.coinglass.com/pricing
+    NOTE: this client targets the legacy v2 endpoint; CoinGlass now documents
+    only API v4 (open-api-v4.coinglass.com, header CG-API-KEY). Port it before
+    relying on it. Not registered at all when COINGLASS_API_KEY is unset.
     """
 
     def __init__(self, symbols: list[str] | None = None) -> None:
@@ -35,8 +37,7 @@ class CoinglassSource(DataSourceBase):
     async def connect(self) -> None:
         if not self._enabled:
             self.logger.warning(
-                "⚠️  No COINGLASS_API_KEY in .env — CoinGlass disabled. "
-                "Get a free key at https://www.coinglass.com/pricing"
+                "No COINGLASS_API_KEY in .env — CoinGlass disabled."
             )
             return
         self._session = aiohttp.ClientSession(
