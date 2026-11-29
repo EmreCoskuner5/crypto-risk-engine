@@ -98,3 +98,13 @@ def test_round_qty_uses_step_and_minimum(symbol, qty, expected):
     c = _client()
     with patch.object(c, "get", side_effect=RuntimeError("offline")):  # use fallback steps
         assert c.round_qty(symbol, qty) == expected
+
+
+@pytest.mark.parametrize("url,env", [
+    ("https://api-demo.bybit.com", "DEMO"),
+    ("https://api-testnet.bybit.com", "TESTNET"),
+    ("https://api.bybit.com", "MAINNET - REAL MONEY"),
+    ("https://example.test", "CUSTOM"),
+])
+def test_environment_label(url, env):
+    assert BybitClient(api_key="k", api_secret="s", base_url=url).environment == env

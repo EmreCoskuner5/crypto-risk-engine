@@ -234,7 +234,9 @@ class AsyncLiveTrader:
         except Exception as e:
             print(f"{Fore.RED}[!] Could not start metrics server: {e}{Style.RESET_ALL}")
 
-        print(f"{Fore.GREEN}[+] Async LIVE Trading Engine Started (TESTNET). Capital: ${self.risk_manager.capital:.2f}{Style.RESET_ALL}")
+        env = self.exchange.environment
+        color = Fore.RED if env.startswith("MAINNET") else Fore.GREEN
+        print(f"{color}[+] Async LIVE Trading Engine Started (Bybit {env}). Capital: ${self.risk_manager.capital:.2f}{Style.RESET_ALL}")
 
         # Start the data aggregator in the background
         aggregator_task = asyncio.create_task(self.aggregator.run())
