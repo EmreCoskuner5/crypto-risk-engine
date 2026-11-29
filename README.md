@@ -9,6 +9,7 @@
 ![Exchange: Bybit V5](https://img.shields.io/badge/exchange-Bybit%20V5-F7A600)
 ![Tests: 29 passing](https://img.shields.io/badge/tests-29%20passing-2ea44f)
 ![Status: research](https://img.shields.io/badge/status-research%20%C2%B7%20not%20profitable-lightgrey)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 [Results](#-results-at-a-glance) · [How it works](#-how-it-works) · [Methodology](#-methodology--how-real-are-these-numbers) · [Quick start](#-quick-start) · [Reproduce](#-reproduce-the-analysis)
 
@@ -242,3 +243,7 @@ docs/performance/    # report.json + README charts
 ## 🛡️ Disclaimer
 
 Educational and research software. Nothing here is financial advice. Crypto derivatives can lose more than you expect, quickly. The results above show this strategy losing money; do not trade real funds with it.
+
+## 📄 License
+
+[MIT](LICENSE). The software is provided "as is", without warranty of any kind.
