@@ -19,6 +19,12 @@ async def _call(func, *args, **kwargs):
     return await asyncio.to_thread(func, *args, **kwargs)
 
 
+# "Close worst performer" circuit breaker: minimum loss (as a fraction of
+# notional) before it may act, and minimum seconds between two closes.
+WORST_PERFORMER_MIN_LOSS = 0.005
+WORST_PERFORMER_COOLDOWN = 3600
+
+
 class AsyncLiveTrader:
     def __init__(self, aggregator, interval=60):
         self.aggregator = aggregator
@@ -513,7 +519,7 @@ class AsyncLiveTrader:
                     pos = self.risk_manager.positions[symbol]
                     current_price = store.get(symbol, "price", 0)
                     if current_price > 0:
-                        await self._partial_close_position(symbol, pos, pos['size'] * 0.5, current_price, reason="VOL_SPIKE_REDUCE")
+                        await self._reduce_once(symbol, pos, 0.5, current_price, reason="VOL_SPIKE_REDUCE")
 
         # 3. Funding rate extremes
         for symbol in self.symbols_to_track:
@@ -528,8 +534,7 @@ class AsyncLiveTrader:
                     if direction == 'LONG' and funding > 0.0008:
                         current_price = store.get(symbol, "price", 0)
                         if current_price > 0:
-                            print(f"{Fore.CYAN}[REDUCE] {symbol} Long position reduced due to high positive funding{Style.RESET_ALL}")
-                            await self._partial_close_position(symbol, pos, pos['size'] * 0.3, current_price, reason="HIGH_FUNDING_REDUCE")
+                            await self._reduce_once(symbol, pos, 0.3, current_price, reason="HIGH_FUNDING_REDUCE")
 
         # 4. Correlation breakdown (BTC vs SPY)
         spy_change = store.get("SPY", "price_change_pct", default=0)
@@ -542,11 +547,14 @@ class AsyncLiveTrader:
                 for symbol, pos in list(self.risk_manager.positions.items()):
                     current_price = store.get(symbol, "price", 0)
                     if current_price > 0:
-                        await self._partial_close_position(symbol, pos, pos['size'] * 0.5, current_price, reason="CORR_BREAKDOWN")
+                        await self._reduce_once(symbol, pos, 0.5, current_price, reason="CORR_BREAKDOWN")
 
         # 5. Too many concurrent losing positions
+        # Only acts on a meaningful loss (noise of a few cents must not churn
+        # positions) and at most once per WORST_PERFORMER_COOLDOWN seconds.
         losing_positions = sum(1 for p in self.risk_manager.positions.values() if p.get('pnl', 0) < 0)
-        if losing_positions >= 3:
+        cooled_down = time.time() - getattr(self, '_last_worst_close', 0) >= WORST_PERFORMER_COOLDOWN
+        if losing_positions >= 3 and cooled_down:
             print(f"{Fore.RED}[CIRCUIT BREAKER] {losing_positions} concurrent losing positions — reducing risk!{Style.RESET_ALL}")
             # Close worst performer
             worst_symbol = None
@@ -556,14 +564,15 @@ class AsyncLiveTrader:
                 if pnl_pct < worst_pnl:
                     worst_pnl = pnl_pct
                     worst_symbol = symbol
-            if worst_symbol:
+            if worst_symbol and worst_pnl <= -WORST_PERFORMER_MIN_LOSS:
                 pos = self.risk_manager.positions[worst_symbol]
                 current_price = store.get(worst_symbol, "price", 0)
                 if current_price > 0:
+                    self._last_worst_close = time.time()
                     await self._close_position(worst_symbol, pos, current_price, reason="WORST_PERFORMER")
 
         # 6. Single position risk > 1.5% of equity
-        for symbol, pos in self.risk_manager.positions.items():
+        for symbol, pos in list(self.risk_manager.positions.items()):
             entry = pos.get('entry_price', 0)
             sl = pos.get('trailing_stop') or pos.get('stop_loss', 0)
             size = pos.get('size', 0)
@@ -576,7 +585,7 @@ class AsyncLiveTrader:
                     # Reduce position
                     current_price = store.get(symbol, "price", 0)
                     if current_price > 0:
-                        await self._partial_close_position(symbol, pos, pos['size'] * 0.3, current_price, reason="POSITION_RISK_LIMIT")
+                        await self._reduce_once(symbol, pos, 0.3, current_price, reason="POSITION_RISK_LIMIT")
 
     async def _check_data_source_health(self):
         """Monitor data source health and update Prometheus metrics."""
@@ -861,8 +870,28 @@ class AsyncLiveTrader:
         self._log_trade(symbol, pos, realized_pnl, reason=reason)
         print(f"{Fore.CYAN}[CAPITAL] Realized PnL: ${realized_pnl:.2f} | New Capital: ${self.risk_manager.capital:.2f}{Style.RESET_ALL}")
 
+    async def _reduce_once(self, symbol: str, pos: dict, fraction: float, current_price: float, reason: str):
+        """Shrink a position by `fraction`, at most once per position per reason.
+
+        Circuit breakers are evaluated every tick; without this guard a condition
+        that persists (e.g. high ATR) halves the position every 10 seconds until
+        only the exchange minimum is left.
+        """
+        done = pos.setdefault('reductions', [])
+        if reason in done:
+            return
+        result = await self._partial_close_position(symbol, pos, pos['size'] * fraction, current_price, reason=reason)
+        if result is not False:  # reduced, or too small to reduce: don't retry
+            done.append(reason)
+            if result:
+                print(f"{Fore.CYAN}[REDUCE] {symbol} cut {fraction:.0%} ({reason}){Style.RESET_ALL}")
+
     async def _partial_close_position(self, symbol: str, pos: dict, close_qty: float, current_price: float, reason: str):
-        """Close a portion of the position."""
+        """Close a portion of the position.
+
+        Returns True when an order was placed, None when the quantity is below
+        the exchange minimum, False when the order failed.
+        """
         direction = pos['direction']
         close_direction = "SHORT" if direction == "LONG" else "LONG"
         entry_price = pos.get('entry_price', current_price)
@@ -872,7 +901,7 @@ class AsyncLiveTrader:
             close_qty = await _call(self.exchange.round_qty, symbol, close_qty)
             if close_qty <= 0:
                 print(f"{Fore.YELLOW}[!] {symbol} partial close skipped: qty below Bybit minimum{Style.RESET_ALL}")
-                return
+                return None
 
         if direction == 'LONG':
             partial_pnl = (current_price - entry_price) * close_qty
@@ -884,7 +913,7 @@ class AsyncLiveTrader:
             print(f"{Fore.GREEN}[✓] Partial close: {symbol} qty={close_qty:.4f} @ ${current_price:.2f} (#{order_id}){Style.RESET_ALL}")
         except Exception as e:
             print(f"{Fore.RED}[ERROR] Failed to partially close {symbol}: {e}{Style.RESET_ALL}")
-            return
+            return False
 
         # Update position size and realized PnL
         pos['size'] -= close_qty
@@ -894,6 +923,7 @@ class AsyncLiveTrader:
         self.risk_manager.update_capital_after_trade(partial_pnl)
         self._log_trade(symbol, pos, partial_pnl, reason=reason)
         print(f"{Fore.CYAN}[PARTIAL] {symbol} Realized PnL: ${partial_pnl:.2f} | Remaining Size: {pos['size']:.4f} | New Capital: ${self.risk_manager.capital:.2f}{Style.RESET_ALL}")
+        return True
 
     def _log_trade(self, symbol, pos, realized_pnl, reason="CLOSED"):
         # Log to local CSV as backup
