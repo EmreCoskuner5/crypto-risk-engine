@@ -26,3 +26,4 @@ __pycache__/
 *.csv
 *.log
 llm-wiki-agent/
+.live_trader.lock

@@ -122,15 +122,25 @@ def cmd_live_trade(interval: int = 10, verbose: bool = False) -> None:
         print(f"{Fore.MAGENTA}[PAPER] PAPER_MODE=true — no orders will be sent; starting paper trader instead.{Style.RESET_ALL}")
         cmd_paper_trade(interval=interval, verbose=verbose)
         return
-    print(f"{Fore.CYAN}[+] Initializing Live Trading Engine (interval={interval}s){Style.RESET_ALL}")
-    
-    agg = build_default_aggregator()
-    lt = AsyncLiveTrader(aggregator=agg, interval=interval)
-    
+    from atomic_trader.core.single_instance import AlreadyRunningError, SingleInstanceLock
+    lock = SingleInstanceLock()
     try:
+        lock.acquire()
+    except AlreadyRunningError as e:
+        print(f"{Fore.RED}[!] Bot zaten çalışıyor (PID {e.pid or '?'}). İkinci bir bot başlatılmadı.{Style.RESET_ALL}")
+        print(f"{Fore.YELLOW}    Önce çalışan botu durdur (onun terminalinde Ctrl+C), sonra tekrar dene.{Style.RESET_ALL}")
+        raise SystemExit(1)
+
+    print(f"{Fore.CYAN}[+] Initializing Live Trading Engine (interval={interval}s){Style.RESET_ALL}")
+
+    try:
+        agg = build_default_aggregator()
+        lt = AsyncLiveTrader(aggregator=agg, interval=interval)
         asyncio.run(lt.start())
     except KeyboardInterrupt:
         print(f"\n{Fore.YELLOW}[!] Stopped by user.{Style.RESET_ALL}")
+    finally:
+        lock.release()
 
 
 def cmd_test_alpaca(symbol: str = "AAPL", verbose: bool = False) -> None:
