@@ -2,8 +2,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     # API Keys
-    binance_api_key: str = ""
-    binance_api_secret: str = ""
+    bybit_api_key: str = ""
+    bybit_api_secret: str = ""
+    bybit_base_url: str = "https://api-demo.bybit.com"
 
     # TimescaleDB Config
     timescale_dsn: str = "postgresql://postgres:postgres@localhost:5433/trading"

@@ -1,149 +1,244 @@
-# 🚀 Crypto Risk Engine & Execution Architecture
+<div align="center">
+
+# ⚛️ Atomic Trader
+
+**An async crypto trading engine with a risk manager built first, and an honest scorecard of what the strategy actually does.**
 
 [![CI](https://github.com/EmreCoskuner5/crypto-risk-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/EmreCoskuner5/crypto-risk-engine/actions)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![Docker](https://img.shields.io/badge/docker-%230db7ed.svg?style=flat&logo=docker&logoColor=white)](#)
-[![Tests: 20/20 Passing](https://img.shields.io/badge/tests-20%2F20%20passing-brightgreen.svg)](#-test-suite)
+![Python 3.10+](https://img.shields.io/badge/python-3.10+-3776AB?logo=python&logoColor=white)
+![Exchange: Bybit V5](https://img.shields.io/badge/exchange-Bybit%20V5-F7A600)
+![Tests: 29 passing](https://img.shields.io/badge/tests-29%20passing-2ea44f)
+![Status: research](https://img.shields.io/badge/status-research%20%C2%B7%20not%20profitable-lightgrey)
 
-An institutional-grade, fully asynchronous Cryptocurrency Trading, Risk Management, and Execution architecture. Built for high-frequency data ingestion, real-time risk assessment, robust backtesting, and bulletproof automated execution.
+[Results](#-results-at-a-glance) · [How it works](#-how-it-works) · [Methodology](#-methodology--how-real-are-these-numbers) · [Quick start](#-quick-start) · [Reproduce](#-reproduce-the-analysis)
+
+</div>
 
 ---
 
-## 🏗️ System Architecture
+> [!IMPORTANT]
+> **The engine works; the current signal has no edge.** Over 12 months of real Bybit data the strategy loses on BTC, ETH and SOL, and its win rate sits well below the break-even rate on every asset. The 20-trade live demo record lost money too. The numbers below are published as they are, not tuned to look good. Use this repo as a solid execution/risk framework to test *your own* signals, not as a money printer.
 
-Our platform adopts a decoupled microservices-inspired architecture, separating data ingestion, risk processing, and database storage to eliminate bottlenecks during extreme market volatility.
+## 📊 Results at a glance
+
+12-month backtest on Bybit 1h klines (2025-11-18 → 2026-11-28), $10,000 start, 1% risk per trade, **realistic costs** (0.055% taker fee + 0.05% slippage per side).
+
+| | BTC | ETH | SOL | Live demo log |
+|---|---:|---:|---:|---:|
+| Trades | 176 | 234 | 276 | 20 |
+| Win rate | 22.7% | 22.6% | 24.6% | 20.0% |
+| 95% CI of win rate | 17–30% | 18–28% | 20–30% | 8–42% |
+| **Break-even win rate** | 31.6% | 31.6% | 31.6% | 28.6%¹ |
+| p (win rate > break-even) | 0.996 | 0.999 | 0.995 | n/a |
+| Expectancy per trade | −0.19 R | −0.19 R | −0.08 R | −0.31 R |
+| Profit factor | 0.69 | 0.69 | 0.86 | 0.62 |
+| **Net return** | **−36.4%** | **−48.2%** | **−28.6%** | **−$631** |
+| Max drawdown | 44.4% | 55.3% | 30.3% | n/a |
+| Sharpe (annualised) | −2.29 | −2.72 | −1.28 | n/a |
+| Buy & hold, same period | −36.4% | −47.4% | −50.3% | n/a |
+| Beats random entries | 57% | 61% | **98%** | n/a |
+
+<sub>¹ Live demo trades were logged without fees. R = 1% of equity risked per trade. Full numbers: [`docs/performance/report.json`](docs/performance/report.json).</sub>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/performance/equity-dark.png">
+  <img alt="12-month equity curves of the strategy vs buy and hold for BTC, ETH and SOL" src="docs/performance/equity-light.png">
+</picture>
+
+### What the data says
+
+- **The win rate is the problem.** A 2% stop / 5% target bracket needs about **31.6%** winners after costs. The strategy wins 22–25% of the time, and even the top of every 95% confidence interval stays at or below break-even. With 176–276 trades per asset, this is not bad luck (p ≥ 0.995).
+- **Costs matter.** Fees and slippage cost $760–$1,260 per asset over the year, roughly 8–13% of starting capital.
+- **Better than chance on SOL, not on BTC/ETH.** Compared with 300 random-entry runs that use the same sizing, exits, fees and trade frequency, the signal beats 98% of them on SOL but only 57–61% on BTC and ETH. One strong result out of three assets is a hint worth investigating, not proof.
+- **Stable losses, not one bad month.** Both halves of the year are negative on every asset (BTC −24% / −16%, ETH −25% / −31%, SOL −23% / −10%).
+- **The old "33% win-rate, +$100" case study was the first 6 of 20 trades.** The complete live demo log ended at **−$631** with 4 wins and 16 losses.
+
+<table>
+<tr>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/performance/winrate-dark.png">
+  <img alt="Win rate with 95% confidence intervals versus the 31.6% break-even line" src="docs/performance/winrate-light.png">
+</picture>
+</td>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/performance/live-dark.png">
+  <img alt="Cumulative PnL of 20 live demo trades ending at minus 631 dollars" src="docs/performance/live-light.png">
+</picture>
+</td>
+</tr>
+</table>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/performance/montecarlo-dark.png">
+  <img alt="Distribution of returns from 300 random-entry runs per asset, with the strategy's return marked" src="docs/performance/montecarlo-light.png">
+</picture>
+
+---
+
+## 🧠 How it works
 
 ```mermaid
-graph TD
-    subgraph Data Sources
-        B[Binance WS]
-        By[ByBit REST/WS]
+graph LR
+    subgraph Market data
+        B[Binance WS<br/>20-level order book]
+        BY[Bybit WS<br/>tickers · klines]
         TV[TradingView TA]
         YF[Yahoo Finance]
     end
 
-    subgraph Core Engine
-        DA[Data Aggregator]
-        FS[Feature Store]
-        RM[Risk Manager]
-        LT[Live / Paper Trader]
-        EX[Execution Algos]
+    subgraph Engine
+        DA[Data Aggregator] --> FS[Feature Store]
+        FS --> LT[Live / Paper Trader]
+        LT <--> RM[Risk Manager]
     end
 
-    subgraph Infrastructure
-        TS[(TimescaleDB)]
-        CH[(ClickHouse)]
-        RD[(Redis)]
-        PR[Prometheus]
-        GR[Grafana]
+    subgraph Execution
+        EX[Bybit V5 REST<br/>USDT perpetuals · 1x]
     end
 
     B --> DA
-    By --> DA
+    BY --> DA
     TV --> DA
     YF --> DA
-    
-    DA --> FS
-    DA --> RD
-    FS --> LT
-    
-    LT <--> RM
     LT --> EX
-    
-    LT --> CH
-    DA --> TS
-    
-    PR --> GR
-    CH --> GR
+    LT --> OBS[Prometheus · Grafana · CSV log]
 ```
 
----
+**Signal: three confirmations before any entry**
+1. **Volatility:** Bollinger band width below 5% (no entries during volatility blow-ups).
+2. **Trend:** EMA(20) above / below EMA(50).
+3. **Order-book imbalance:** Binance 20-level OBI above +0.05 for longs, below −0.05 for shorts.
 
-## 🔥 Key Features
+**Risk manager: the part that held up**
+- Live: volatility-targeted sizing (2% daily vol target), cut by 25% in mixed and 50% in risk-off regimes. Fallback and backtest: 1% of equity risked per trade, sized from the stop distance.
+- 3% daily loss limit on mark-to-market equity, reset at UTC midnight.
+- 1-hour pause after 3 consecutive losses. Max 5 open positions. Minimum R:R of 1.95.
+- Software SL/TP that keeps running when the data feed goes stale, plus exchange-side SL/TP on Bybit as a backstop if the bot itself goes offline.
+- Trailing stop and partial take-profit (50% at 1.5R, stop moved to break-even, rest at 3R).
 
-### 1. Advanced Risk Engine (`RiskManager`)
-- **Real-Time Mark-to-Market:** Continuously tracks floating PnL across multiple open positions.
-- **Daily Drawdown Limits & Midnight Resets:** Hard 3% daily loss limit based on Mark-to-Market equity. Baseline automatically resets at UTC midnight via `_maybe_reset_daily()` to avoid false circuit breakers from previous session drawdowns.
-- **Consecutive Loss Pause:** Pauses trading automatically for 1 hour upon 3 consecutive losses.
-- **Stablecoin Depeg Circuit Breaker:** Monitors `USDT/USD` spot pricing in real-time. If USDT drops below `$0.95`, the system triggers an emergency `HALT`, liquidates exposure into fiat, and pauses trading.
-
-### 2. Triple-Confirmation Signal Regime
-Entries require **3 independent confirmations** before capital is deployed:
-1. **Volatility Filter (`vol_regime < 2`):** Bollinger Band Width confirmation (blocks entries during untamed volatility expansions).
-2. **Trend Alignment:** EMA(20) vs EMA(50) directional alignment.
-3. **Order Book Imbalance (OBI) & Momentum:** Aggression delta alignment (`obi > +0.05` for LONG, `obi < -0.05` for SHORT).
-
-### 3. Institutional Database & Observability Stack
-- **TimescaleDB:** Real-time ingestion of OHLCV and tick-level orderbook updates with automated compression policies.
-- **ClickHouse:** High-throughput columnar storage for executed trade logs (`trade_logs`), enabling instant query execution and granular performance analytics.
-- **Redis:** Sub-millisecond in-memory caching for Order Book Imbalances (OBI).
-- **Security Hardened:** All exposed services (Grafana, ClickHouse, Prometheus, Redis) strictly bound to `127.0.0.1` (localhost only) with disabled external CORS embedding.
-
-### 4. Direct Bybit Historical Backtesting Engine
-- Zero bloated third-party dependencies — pulls 6–12 months of 1-hour klines directly from Bybit's Linear API.
-- Simulates the exact live confirmation filters, trailing stops, taker fees (0.04%), slippage (0.05%), and RiskManager circuit breakers.
-- Full offline fallback caching to enable isolated sandbox and CI runs.
+**Execution**
+- Bybit V5, USDT linear perpetuals, 1x leverage, one-way mode. Bybit Demo Trading by default.
+- Order quantities rounded to each instrument's lot step; fills read back from the exchange.
+- `PAPER_MODE=true` simulates everything with live prices and never sends an order.
 
 ---
 
-## 🛠️ Quick Start
+## 🔬 Methodology & how real are these numbers?
 
-### 1. Clone & Configure
+**What was done to keep the backtest honest**
+- Real Bybit klines only. The analysis checks the last candle against the live ticker and refuses to run on the loader's synthetic fallback data.
+- When a candle touches both the stop and the target, the **stop wins**.
+- Take-profit fills at the target price, never better. An earlier version filled at the candle close, which was optimistic; that is now fixed.
+- Bybit's real non-VIP taker fee (0.055%) plus 0.05% slippage on every entry and exit.
+- Win-rate uncertainty shown as a Wilson 95% interval; PnL uncertainty from a 5,000-sample bootstrap.
+- A random-entry Monte Carlo with identical execution answers "is the signal better than a coin flip?".
+
+**Where the backtest is still not the live bot (read before trusting any number)**
+
+| Gap | Effect |
+|---|---|
+| Historical order-book data isn't available, so the backtest uses **candle-body momentum as an OBI proxy** | The backtest does not test the live signal 1:1 |
+| Backtest exits use a fixed 5% target and move the stop to break-even at +1R; live uses partial TPs and trailing | Live trade distribution will differ |
+| Entries fill at the signal candle's close (1h bars) | Slightly optimistic vs. next-bar entry |
+| Funding payments are not modelled | Can add or subtract ~0.01%/8h per position |
+| The live demo log is short (20 trades) and came from an earlier bot version | Its confidence interval (8–42%) is too wide to conclude anything alone |
+
+**Bottom line:** the risk layer behaved as designed (every loss capped near 1R, daily-loss breakers fired when needed), but 1% risk per trade still compounds into a 30–55% drawdown when the signal is wrong more often than break-even allows, and the entry signal does not predict direction well enough to pay for a 2:5 bracket plus costs. A live edge would need a win rate above ~32% sustained over a few hundred trades.
+
+---
+
+## 🚀 Quick start
+
 ```bash
 git clone https://github.com/EmreCoskuner5/crypto-risk-engine.git
 cd crypto-risk-engine
-python3 -m venv venv
-source venv/bin/activate
+python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
+cp .env.example .env
 ```
-*Configure `.env` with your exchange API keys (see `.env.example`).*
 
-### 2. Launch the Infrastructure
-Bring up the multi-database and observability stack with a single command:
+**1. Get Bybit Demo API keys** (free, no deposit, no ID check)
+1. Log in to [bybit.com](https://www.bybit.com) and switch to **Demo Trading** (profile menu, or [bybit.com/en/demo-trading](https://www.bybit.com/en/demo-trading)). You should see the orange *Demo Trading* tag.
+2. Profile → **API** → *Create New Key* → **System-generated** → *API Transaction*, **Read-Write**, tick **Unified Trading** (Contract: Orders + Positions).
+3. Store them without the secret ever appearing on screen:
+   ```bash
+   python scripts/utils/set_bybit_keys.py   # prompts for key/secret, writes .env, tests the connection
+   ```
+
+> Keys created outside Demo Trading belong to your **real** account and return `401` / `10003` on the demo endpoint. Never point `BYBIT_BASE_URL` at `api.bybit.com` unless you intend to trade real money.
+
+**2. Run it**
 ```bash
-docker-compose up -d
+python -m atomic_trader.cli test-bybit                 # check keys and balance
+python -m atomic_trader.cli paper-trade --interval=10  # simulation only
+./run.sh                                               # demo trading (PAPER_MODE=false), keeps the Mac awake
+python dashboard.py                                    # local dashboard on http://127.0.0.1:8080
 ```
-*(Binds TimescaleDB, ClickHouse, Redis, Prometheus, and Grafana to `127.0.0.1` for local network safety).*
 
-### 3. Run the Backtester (6–12 Months Bybit Data)
+**Optional infrastructure**: TimescaleDB, ClickHouse, Redis, Prometheus and Grafana, all bound to `127.0.0.1`:
 ```bash
-# Run 12-month Bybit 1h backtest on BTCUSDT
-python -m atomic_trader.cli backtest --months=12 --symbol=BTCUSDT
+docker-compose up -d    # Grafana on http://127.0.0.1:3000 (admin / admin)
 ```
+Without Docker the bot still runs and logs trades to `trade_history.csv`.
 
-### 4. Start Paper or Live Trading
-```bash
-# Paper trading mode
-python -m atomic_trader.cli paper-trade --interval=10
-
-# Live trading on Binance Testnet
-python -m atomic_trader.cli live-trade --interval=10
-```
+| Variable | Default | Purpose |
+|---|---|---|
+| `BYBIT_API_KEY` / `BYBIT_API_SECRET` | none | Bybit V5 credentials |
+| `BYBIT_BASE_URL` | `https://api-demo.bybit.com` | Demo · `api-testnet.bybit.com` · `api.bybit.com` (real money) |
+| `PAPER_MODE` | `false` | `true` = never send orders |
+| `COINGLASS_API_KEY` | none | Optional extra data source |
 
 ---
 
-## 🧪 Test Suite
-
-Comprehensive automated test suite covering risk calculations, daily baseline resets, circuit breakers, signal confirmation regimes, and backtesting mechanics.
+## 🔁 Reproduce the analysis
 
 ```bash
-pytest -v tests/
+python scripts/analysis/performance_report.py --months 12 --sims 300   # ~2 min, writes docs/performance/report.json
+pip install matplotlib && python scripts/analysis/make_charts.py       # regenerates the charts above
+python -m atomic_trader.cli backtest --months=12 --symbol=SOLUSDT      # single-asset backtest
 ```
-```text
-============================== 20 passed in 0.34s ==============================
-```
+
+Want to test your own idea? Change the entry rules in `atomic_trader/backtest/engine.py` (and the matching block in `live_trader.py`), rerun the report, and check one thing first: **does the win-rate interval clear the break-even line?**
 
 ---
 
-## 📈 Observability (Grafana)
-Head over to `http://127.0.0.1:3000` (Default login: `admin` / `admin`).
-The system is pre-provisioned with the **Risk Engine Command Center** dashboard, offering real-time views into:
-- Total floating capital & MTM drawdown
-- Open positions count & exposure
-- Realized PnL & trade logs streaming from ClickHouse
+## 🧪 Tests
 
----
+```bash
+pytest -q tests/     # 29 passed
+```
+Covers risk sizing, daily resets, circuit breakers, signal confirmation, backtest mechanics and the Bybit client (request signing, payloads, quantity rounding, error codes).
+
+<details>
+<summary><b>Project layout</b></summary>
+
+```
+atomic_trader/
+├── data/            # Binance, Bybit, TradingView, Yahoo, CoinGlass sources + aggregator
+├── features/        # in-memory feature store (OBI, regimes, ATR)
+├── exchange/        # Bybit V5 REST client
+├── backtest/        # kline loader + bar-by-bar engine
+├── risk_manager.py
+├── live_trader.py   # execution loop (Bybit)
+├── paper_trader.py
+└── cli.py
+scripts/
+├── analysis/        # performance_report.py, make_charts.py
+└── utils/           # set_bybit_keys.py, check_pnl.py, close_ghosts.py
+docs/performance/    # report.json + README charts
+```
+</details>
+
+## 🗺️ What would make it real
+
+- [ ] Record live Binance order-book snapshots so the backtest can use the real OBI signal
+- [ ] Model partial TPs, trailing stops and funding in the backtester to match the live bot
+- [ ] Walk-forward parameter search with a held-out test period
+- [ ] Look into why SOL beats random entries while BTC/ETH do not
+- [ ] Trade on demo until ≥ 200 trades before considering real capital
 
 ## 🛡️ Disclaimer
-This software is for educational and research purposes only. Cryptocurrency trading involves substantial risk of loss. Always test rigorously in simulation before risking capital.
+
+Educational and research software. Nothing here is financial advice. Crypto derivatives can lose more than you expect, quickly. The results above show this strategy losing money; do not trade real funds with it.

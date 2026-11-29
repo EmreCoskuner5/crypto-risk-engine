@@ -184,7 +184,7 @@ class BacktestEngine:
                         exit_price = min(current_price, sl)
                     elif high_price >= tp:
                         hit_tp = True
-                        exit_price = max(current_price, tp)
+                        exit_price = tp  # TP fills at the target, never better
                     elif self.use_trailing_stop:
                         # Move stop to breakeven when +1R gained
                         r_dist = active_position["entry_price"] - active_position["initial_sl"]
@@ -196,7 +196,7 @@ class BacktestEngine:
                         exit_price = max(current_price, sl)
                     elif low_price <= tp:
                         hit_tp = True
-                        exit_price = min(current_price, tp)
+                        exit_price = tp  # TP fills at the target, never better
                     elif self.use_trailing_stop:
                         r_dist = active_position["initial_sl"] - active_position["entry_price"]
                         if current_price <= active_position["entry_price"] - r_dist:

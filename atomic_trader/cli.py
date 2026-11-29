@@ -113,8 +113,15 @@ from atomic_trader.data.aggregator import build_default_aggregator
 
 
 def cmd_live_trade(interval: int = 10, verbose: bool = False) -> None:
-    """Start live trading engine on Binance Testnet."""
+    """Start live trading engine on Bybit (Demo Trading by default)."""
     _setup_logging(verbose)
+    import os
+    from dotenv import load_dotenv
+    load_dotenv()
+    if os.getenv("PAPER_MODE", "false").lower() == "true":
+        print(f"{Fore.MAGENTA}[PAPER] PAPER_MODE=true — no orders will be sent; starting paper trader instead.{Style.RESET_ALL}")
+        cmd_paper_trade(interval=interval, verbose=verbose)
+        return
     print(f"{Fore.CYAN}[+] Initializing Live Trading Engine (interval={interval}s){Style.RESET_ALL}")
     
     agg = build_default_aggregator()
@@ -140,39 +147,24 @@ def cmd_test_alpaca(symbol: str = "AAPL", verbose: bool = False) -> None:
         print(f"{Fore.GREEN}[✓] Connection OK — {len(hist)} rows{Style.RESET_ALL}")
 
 
-def cmd_test_binance(verbose: bool = False) -> None:
-    """Test Binance Demo API credentials."""
+def cmd_test_bybit(verbose: bool = False) -> None:
+    """Test Bybit API credentials (Demo Trading by default)."""
     _setup_logging(verbose)
-    import os, ssl, hmac, hashlib, time, urllib.request
     from dotenv import load_dotenv
+    from atomic_trader.exchange.bybit_client import BybitClient
     load_dotenv()
 
-    api_key = os.getenv("BINANCE_API_KEY")
-    api_secret = os.getenv("BINANCE_API_SECRET")
-
-    if not api_key or not api_secret:
-        print(f"{Fore.RED}[!] Error: BINANCE_API_KEY or BINANCE_API_SECRET not found in .env{Style.RESET_ALL}")
+    client = BybitClient()
+    if not client.has_credentials:
+        print(f"{Fore.RED}[!] Error: BYBIT_API_KEY or BYBIT_API_SECRET not found in .env{Style.RESET_ALL}")
         return
 
-    print(f"{Fore.CYAN}[+] Connecting to Binance Demo Trading (demo-fapi.binance.com)...{Style.RESET_ALL}")
+    print(f"{Fore.CYAN}[+] Connecting to Bybit ({client.base_url})...{Style.RESET_ALL}")
     try:
-        ts = int(time.time() * 1000)
-        params = f"timestamp={ts}"
-        sig = hmac.new(api_secret.encode(), params.encode(), hashlib.sha256).hexdigest()
-        url = f"https://demo-fapi.binance.com/fapi/v2/balance?{params}&signature={sig}"
-
-        ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-
-        req = urllib.request.Request(url, headers={"X-MBX-APIKEY": api_key})
-        with urllib.request.urlopen(req, timeout=10, context=ctx) as r:
-            import json
-            data = json.loads(r.read().decode())
-            usdt = next((x for x in data if x.get("asset") == "USDT"), None)
-            balance = float(usdt["balance"]) if usdt else 0
-            print(f"{Fore.GREEN}[✓] Connection Successful!{Style.RESET_ALL}")
-            print(f"{Fore.YELLOW}[+] Demo USDT Balance: ${balance:,.2f}{Style.RESET_ALL}")
+        balance = client.get_usdt_balance()
+        positions = client.get_positions()
+        print(f"{Fore.GREEN}[✓] Connection Successful!{Style.RESET_ALL}")
+        print(f"{Fore.YELLOW}[+] USDT Balance: ${balance or 0:,.2f} | Open positions: {len(positions)}{Style.RESET_ALL}")
     except Exception as e:
         print(f"{Fore.RED}[!] Connection Failed: {e}{Style.RESET_ALL}")
 
@@ -190,9 +182,9 @@ COMMANDS = {
     "live-data":       (cmd_live_data,       "Start real-time data aggregator (all sources)"),
     "live-data-watch": (cmd_live_data_watch, "Live data + pretty-print feature snapshot every 10s"),
     "paper-trade":     (cmd_paper_trade,     "Legacy paper trading loop"),
-    "live-trade":      (cmd_live_trade,      "Start live trading on Binance Testnet"),
+    "live-trade":      (cmd_live_trade,      "Start live trading on Bybit (Demo by default)"),
     "test-alpaca":     (cmd_test_alpaca,     "Test Yahoo Finance connection"),
-    "test-binance":    (cmd_test_binance,    "Test Binance Testnet API credentials"),
+    "test-bybit":      (cmd_test_bybit,      "Test Bybit API credentials"),
     "backtest":        (cmd_backtest,        "Run 6-12 month backtest on Bybit 1h klines"),
 }
 
@@ -238,7 +230,7 @@ def main() -> None:
     elif command == "test-alpaca":
         symbol = args[1] if len(args) > 1 and not args[1].startswith("-") else "AAPL"
         fn(symbol=symbol, verbose=verbose)
-    elif command == "test-binance":
+    elif command == "test-bybit":
         fn(verbose=verbose)
     elif command == "backtest":
         months = 12
