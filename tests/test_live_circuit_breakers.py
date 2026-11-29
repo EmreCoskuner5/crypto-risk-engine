@@ -1,0 +1,118 @@
+"""Circuit breakers run every tick; their reductions must not compound."""
+import asyncio
+import time
+
+from atomic_trader import live_trader
+from atomic_trader.live_trader import AsyncLiveTrader
+
+
+class _Store:
+    def __init__(self, atr_pct=0.0, prices=None):
+        self.atr_pct = atr_pct
+        self.prices = prices or {}
+
+    def get_atr(self, symbol, period=14):
+        return 1.0
+
+    def get_atr_percentile(self, symbol, lookback=100, period=14):
+        return self.atr_pct
+
+    def get(self, symbol, key, default=0):
+        if key == "price":
+            return self.prices.get(symbol, default)
+        return default
+
+
+class _Risk:
+    def __init__(self, positions):
+        self.positions = positions
+        self.halt_until = 0
+
+    def get_mark_to_market_capital(self):
+        return 10_000.0
+
+
+def _trader(positions, store):
+    t = AsyncLiveTrader.__new__(AsyncLiveTrader)
+    t.aggregator = type("Agg", (), {"store": store})()
+    t.risk_manager = _Risk(positions)
+    t.symbols_to_track = list(positions)
+    t.partial_calls, t.close_calls = [], []
+
+    async def partial(symbol, pos, qty, price, reason):
+        t.partial_calls.append((symbol, round(qty, 6), reason))
+        pos["size"] -= qty
+        return True
+
+    async def close(symbol, pos, price, reason):
+        t.close_calls.append((symbol, reason))
+        del t.risk_manager.positions[symbol]
+
+    t._partial_close_position = partial
+    t._close_position = close
+    return t
+
+
+def _pos(size, entry=100.0, pnl=0.0, sl=0.0):
+    return {"direction": "SHORT", "size": size, "entry_price": entry, "pnl": pnl, "stop_loss": sl}
+
+
+def _ticks(t, n):
+    for _ in range(n):
+        asyncio.run(t._check_circuit_breakers())
+
+
+def test_vol_spike_halves_position_only_once():
+    positions = {"SOLUSDT": _pos(70.0)}
+    t = _trader(positions, _Store(atr_pct=0.99, prices={"SOLUSDT": 100.0}))
+    _ticks(t, 10)
+    assert t.partial_calls == [("SOLUSDT", 35.0, "VOL_SPIKE_REDUCE")]
+    assert positions["SOLUSDT"]["size"] == 35.0
+
+
+def test_reduction_below_exchange_minimum_is_not_retried():
+    positions = {"ETHUSDT": _pos(0.01)}
+    t = _trader(positions, _Store(atr_pct=0.99, prices={"ETHUSDT": 100.0}))
+    calls = []
+
+    async def too_small(symbol, pos, qty, price, reason):
+        calls.append(reason)
+        return None
+
+    t._partial_close_position = too_small
+    _ticks(t, 5)
+    assert calls == ["VOL_SPIKE_REDUCE"]
+
+
+def test_failed_reduction_is_retried_next_tick():
+    positions = {"ETHUSDT": _pos(1.0)}
+    t = _trader(positions, _Store(atr_pct=0.99, prices={"ETHUSDT": 100.0}))
+    calls = []
+
+    async def failing(symbol, pos, qty, price, reason):
+        calls.append(reason)
+        return False
+
+    t._partial_close_position = failing
+    _ticks(t, 3)
+    assert len(calls) == 3
+
+
+def test_worst_performer_ignores_noise_losses():
+    # three positions each down a few cents (<0.5% of notional)
+    positions = {s: _pos(1.0, entry=100.0, pnl=-0.05) for s in ("A", "B", "C")}
+    t = _trader(positions, _Store(prices={s: 100.0 for s in positions}))
+    _ticks(t, 5)
+    assert t.close_calls == []
+
+
+def test_worst_performer_closes_once_per_cooldown(monkeypatch):
+    positions = {s: _pos(1.0, entry=100.0, pnl=-1.0 * (i + 1)) for i, s in enumerate(("A", "B", "C", "D"))}
+    t = _trader(positions, _Store(prices={s: 100.0 for s in positions}))
+    _ticks(t, 5)
+    assert t.close_calls == [("D", "WORST_PERFORMER")]
+
+    now = time.time()
+    monkeypatch.setattr(live_trader.time, "time", lambda: now + live_trader.WORST_PERFORMER_COOLDOWN + 1)
+    _ticks(t, 1)
+    assert t.close_calls[-1] == ("C", "WORST_PERFORMER")
