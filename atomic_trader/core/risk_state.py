@@ -5,8 +5,14 @@ consecutive-loss / drawdown pause (halt_until), the loss streak counter, and
 the daily 3% loss baseline (re-anchored to the post-loss balance). The state
 is a small JSON file next to the repo; it is ignored by git.
 
+It also keeps per-position management state (circuit-breaker reductions
+already applied, partial take-profits, break-even / trailing stop, journal
+trade id and excursions). Otherwise a restart re-applies one-shot reductions
+and moves a break-even stop back to the initial stop.
+
 Only state that is still meaningful is restored: a pause that has already
-expired is dropped, and the daily baseline is kept only for the same UTC day.
+expired is dropped, the daily baseline is kept only for the same UTC day, and
+position state only for a position with the same direction and entry price.
 """
 from __future__ import annotations
 
@@ -18,11 +24,19 @@ from pathlib import Path
 
 DEFAULT_STATE_PATH = Path(__file__).resolve().parents[2] / ".risk_state.json"
 
+# Position fields that describe what the bot has already done to a position.
+POSITION_FIELDS = (
+    "reductions", "tp1_hit", "tp2_hit", "breakeven_moved", "partial_closed",
+    "stop_loss", "take_profit", "trailing_stop", "initial_stop_loss", "initial_take_profit",
+    "trade_id", "opened_at", "mfe_pct", "mae_pct",
+)
+
 
 class RiskStateStore:
     def __init__(self, path: str | os.PathLike | None = None):
         self.path = Path(path or os.getenv("RISK_STATE_PATH") or DEFAULT_STATE_PATH)
         self._last_saved: dict | None = None
+        self._saved_positions: dict = {}
 
     @staticmethod
     def snapshot(rm) -> dict:
@@ -31,6 +45,11 @@ class RiskStateStore:
             "consecutive_losses": int(rm.consecutive_losses),
             "daily_start_capital": float(rm.daily_start_capital),
             "daily_date": rm.last_reset_date.isoformat(),
+            "positions": {
+                sym: {"direction": pos.get("direction"), "entry_price": pos.get("entry_price"),
+                      **{k: pos[k] for k in POSITION_FIELDS if k in pos}}
+                for sym, pos in rm.positions.items()
+            },
         }
 
     def save(self, rm) -> None:
@@ -51,6 +70,7 @@ class RiskStateStore:
             state = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return []
+        self._saved_positions = state.get("positions") or {}
         now = time.time() if now is None else now
         today = today or datetime.now(timezone.utc).date()
         notes = []
@@ -71,3 +91,20 @@ class RiskStateStore:
 
         self._last_saved = self.snapshot(rm)
         return notes
+
+    def restore_position(self, symbol: str, pos: dict) -> bool:
+        """Merge saved management state into a position loaded from the exchange.
+
+        Applied only when direction and entry price match, i.e. it is the same
+        position the bot was managing before the restart.
+        """
+        saved = self._saved_positions.get(symbol)
+        if not saved or saved.get("direction") != pos.get("direction"):
+            return False
+        old, new = saved.get("entry_price") or 0, pos.get("entry_price") or 0
+        if not old or abs(old - new) > 1e-9 * max(abs(old), abs(new)):
+            return False
+        for k in POSITION_FIELDS:
+            if k in saved:
+                pos[k] = list(saved[k]) if isinstance(saved[k], list) else saved[k]
+        return True

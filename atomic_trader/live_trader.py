@@ -403,6 +403,11 @@ class AsyncLiveTrader:
             }
             loaded_count += 1
             print(f"{Fore.GREEN}[+] Loaded existing position: {symbol} {direction} Qty={qty} Entry=${entry_price:.2f}{Style.RESET_ALL}")
+            pos = self.risk_manager.positions[symbol]
+            if self.risk_manager.regime != "RISK_OFF" or direction != "LONG" or symbol == "BTCUSDT":
+                if self.risk_state.restore_position(symbol, pos):
+                    print(f"{Fore.YELLOW}[RISK STATE] {symbol}: kept SL ${pos['stop_loss']:.2f}, "
+                          f"TP ${pos['take_profit']:.2f}, reductions {pos.get('reductions') or '-'}{Style.RESET_ALL}")
 
         if loaded_count > 0:
             print(f"{Fore.GREEN}[+] {loaded_count} existing positions loaded.{Style.RESET_ALL}")
