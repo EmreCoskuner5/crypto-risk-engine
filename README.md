@@ -209,7 +209,7 @@ Want to test your own idea? Change the entry rules in `atomic_trader/backtest/en
 ## 🧪 Tests
 
 ```bash
-pytest -q tests/     # 47 passed
+pytest -q tests/     # 51 passed
 ```
 Covers risk sizing, daily resets, circuit breakers, signal confirmation, backtest mechanics and the Bybit client (request signing, payloads, quantity rounding, error codes).
 
