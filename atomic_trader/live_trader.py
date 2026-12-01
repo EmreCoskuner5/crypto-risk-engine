@@ -14,6 +14,7 @@ load_dotenv()
 
 from atomic_trader.exchange.bybit_client import BybitClient
 from atomic_trader.journal import TradeJournal, new_trade_id, update_excursion
+from atomic_trader.core.risk_state import RiskStateStore
 
 # Exchange calls are blocking (urllib); run them off the event loop.
 async def _call(func, *args, **kwargs):
@@ -35,6 +36,7 @@ class AsyncLiveTrader:
 
         self.exchange = BybitClient()
         self.journal = TradeJournal()
+        self.risk_state = RiskStateStore()
 
         if not self.exchange.has_credentials:
             print(f"{Fore.RED}[!] WARNING: BYBIT_API_KEY or BYBIT_API_SECRET not found in .env{Style.RESET_ALL}")
@@ -255,11 +257,17 @@ class AsyncLiveTrader:
         loaded_pnl = sum(p.get('pnl', 0) for p in self.risk_manager.positions.values())
         self.risk_manager.daily_start_capital = self.risk_manager.capital + loaded_pnl
 
+        # Re-apply brakes from before a restart (pause, loss streak, today's baseline)
+        restored = self.risk_state.restore(self.risk_manager)
+        if restored:
+            print(f"{Fore.YELLOW}[RISK STATE] Restored from previous run: {', '.join(restored)}{Style.RESET_ALL}")
+
         await self._load_existing_positions()
 
         try:
             while True:
                 await self._tick()
+                self.risk_state.save(self.risk_manager)
                 await asyncio.sleep(self.interval)
         except asyncio.CancelledError:
             pass
