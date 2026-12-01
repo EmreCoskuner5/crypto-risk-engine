@@ -7,7 +7,7 @@
 [![CI](https://github.com/EmreCoskuner5/crypto-risk-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/EmreCoskuner5/crypto-risk-engine/actions)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10+-3776AB?logo=python&logoColor=white)
 ![Exchange: Bybit V5](https://img.shields.io/badge/exchange-Bybit%20V5-F7A600)
-![Tests: 47 passing](https://img.shields.io/badge/tests-47%20passing-2ea44f)
+![Tests: 51 passing](https://img.shields.io/badge/tests-51%20passing-2ea44f)
 ![Status: research](https://img.shields.io/badge/status-research%20%C2%B7%20not%20profitable-lightgrey)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
