@@ -1,0 +1,25 @@
+[Unit]
+Description=crypto-risk-engine live trader (Bybit demo)
+After=network-online.target
+Wants=network-online.target
+# Do not start until the API keys have been copied over.
+ConditionPathExists=/home/bot/crypto-risk-engine/.env
+
+[Service]
+Type=simple
+User=bot
+Group=bot
+WorkingDirectory=/home/bot/crypto-risk-engine
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/bot/crypto-risk-engine/venv/bin/python -m atomic_trader.cli live-trade --interval=10
+# Come back after a crash, a network drop or a reboot.
+Restart=always
+RestartSec=15
+# Stop gracefully: the risk state is saved every tick, the lock is released on exit.
+KillSignal=SIGINT
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
