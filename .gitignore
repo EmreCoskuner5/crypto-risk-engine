@@ -29,3 +29,6 @@ llm-wiki-agent/
 .live_trader.lock
 data/journal/
 .risk_state.json
+
+# Data copied back from the server (deploy/remote.sh pull-data)
+data/server/
