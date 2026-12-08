@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 _NUMERIC = (int, float)
 MAX_HISTORY = 500  # max events stored per (symbol, feature)
+CANDLE_SOURCES = ("binance", "bybit")  # feeds used for ATR, in order of preference
 
 
 class FeatureStore:
@@ -47,6 +48,13 @@ class FeatureStore:
         # Event counter per source (for health monitoring)
         self._event_counts: dict[str, int] = defaultdict(int)
 
+        # _candles[symbol][source] → deque of closed candles (open_time, high, low, close).
+        # Kept per exchange feed so ATR never mixes one exchange's high with
+        # another's close, or with TradingView's hourly close.
+        self._candles: dict[str, dict[str, deque[tuple[Any, float, float, float]]]] = (
+            defaultdict(lambda: defaultdict(lambda: deque(maxlen=max_history)))
+        )
+
     async def handle(self, event: DataEvent) -> None:
         """DataBus subscriber — called for every incoming event."""
         async with self._lock:
@@ -58,6 +66,9 @@ class FeatureStore:
                     self._history[sym][key].append((ts, float(value)))
                     self._latest[sym][key] = value
                     self._latest[sym][f"_{key}_ts"] = ts
+
+            if event.event_type == "kline":
+                self._add_candle(sym, event.source, event.data)
 
             # Track metadata
             self._latest[sym]["_source"] = event.source
@@ -119,89 +130,65 @@ class FeatureStore:
 
     # ── Derived Metrics ──────────────────────────────────────────────────────────
 
+    def _add_candle(self, symbol: str, source: str, data: dict[str, Any]) -> None:
+        try:
+            high, low, close = float(data["high"]), float(data["low"]), float(data["close"])
+        except (KeyError, TypeError, ValueError):
+            return
+        if not 0 < low <= close <= high:
+            return  # malformed candle
+        open_time = data.get("open_time")
+        candles = self._candles[symbol][source]
+        if open_time is not None and candles and candles[-1][0] == open_time:
+            candles[-1] = (open_time, high, low, close)  # same candle sent twice
+        else:
+            candles.append((open_time, high, low, close))
+
+    def _true_ranges(self, symbol: str, n: int) -> np.ndarray:
+        """
+        True range of up to the last n closed 1-minute candles, all from one feed.
+
+        Binance is preferred because it streams candles for every tracked symbol,
+        so all symbols are measured the same way. Bybit is the fallback.
+        """
+        feeds = self._candles.get(symbol, {})
+        candles: list[tuple[Any, float, float, float]] = []
+        for source in CANDLE_SOURCES:
+            feed = list(feeds.get(source, ()))
+            if len(feed) > len(candles):
+                candles = feed
+            if len(candles) > n:
+                break
+        candles = candles[-(n + 1):]
+        if len(candles) < 2:
+            return np.array([])
+        arr = np.array([c[1:] for c in candles], dtype=float)
+        high, low, close = arr[1:, 0], arr[1:, 1], arr[1:, 2]
+        prev_close = arr[:-1, 2]
+        return np.maximum(high - low, np.maximum(np.abs(high - prev_close), np.abs(low - prev_close)))
+
     def get_atr(self, symbol: str, period: int = 14) -> float | None:
         """
-        Compute Average True Range (ATR) from high/low/close history.
-        Requires high, low, close features to be available from data sources.
+        Average True Range over the last `period` closed 1-minute candles.
 
-        ATR = SMA(TR, period) where TR = max(H-L, |H-C_prev|, |L-C_prev|)
+        ATR = mean(TR) where TR = max(H - L, |H - C_prev|, |L - C_prev|).
+        Returns None until period + 1 candles have arrived (about 15 minutes
+        after a restart).
         """
-        # Try to get OHLC data from different sources
-        high_series = self.get_history(symbol, "high", n=period + 5)
-        low_series = self.get_history(symbol, "low", n=period + 5)
-        close_series = self.get_history(symbol, "close", n=period + 5)
-
-        # Fallback: try 24h high/low from Binance ticker
-        if high_series.empty or low_series.empty or close_series.empty:
-            high_24h = self.get(symbol, "high_24h")
-            low_24h = self.get(symbol, "low_24h")
-            price = self.get(symbol, "price")
-            if high_24h and low_24h and price:
-                # Approximate ATR from 24h range (not ideal but better than nothing)
-                return float(high_24h - low_24h) * 0.5  # Rough approximation
+        tr = self._true_ranges(symbol, period)
+        if len(tr) < period:
             return None
-
-        # Ensure we have enough aligned data
-        min_len = min(len(high_series), len(low_series), len(close_series))
-        if min_len < period + 1:
-            return None
-
-        # Align series by index
-        high_vals = high_series.values[-min_len:]
-        low_vals = low_series.values[-min_len:]
-        close_vals = close_series.values[-min_len:]
-
-        # Compute True Range
-        prev_close = np.roll(close_vals, 1)
-        prev_close[0] = close_vals[0]  # First element has no previous
-
-        tr1 = high_vals - low_vals
-        tr2 = np.abs(high_vals - prev_close)
-        tr3 = np.abs(low_vals - prev_close)
-
-        true_range = np.maximum(np.maximum(tr1, tr2), tr3)
-
-        # ATR = SMA of True Range
-        atr = pd.Series(true_range).rolling(window=period).mean().iloc[-1]
-
-        return float(atr) if not np.isnan(atr) else None
+        return float(tr.mean())
 
     def get_atr_percentile(self, symbol: str, lookback: int = 100, period: int = 14) -> float | None:
         """
-        Compute ATR percentile over lookback period.
-        Returns 0-1 indicating where current ATR sits in historical distribution.
+        Where the current ATR sits among the last `lookback` ATR values (0-1).
+        Returns None until at least 20 ATR values exist.
         """
-        # Build rolling ATR series
-        high_series = self.get_history(symbol, "high", n=lookback + period)
-        low_series = self.get_history(symbol, "low", n=lookback + period)
-        close_series = self.get_history(symbol, "close", n=lookback + period)
-
-        if high_series.empty or low_series.empty or close_series.empty:
-            return None
-
-        min_len = min(len(high_series), len(low_series), len(close_series))
-        if min_len < period + 10:
-            return None
-
-        high_vals = high_series.values[-min_len:]
-        low_vals = low_series.values[-min_len:]
-        close_vals = close_series.values[-min_len:]
-
-        prev_close = np.roll(close_vals, 1)
-        prev_close[0] = close_vals[0]
-
-        tr1 = high_vals - low_vals
-        tr2 = np.abs(high_vals - prev_close)
-        tr3 = np.abs(low_vals - prev_close)
-
-        true_range = np.maximum(np.maximum(tr1, tr2), tr3)
-        atr_series = pd.Series(true_range).rolling(window=period).mean().dropna()
-
+        tr = self._true_ranges(symbol, lookback + period - 1)
+        atr_series = pd.Series(tr).rolling(window=period).mean().dropna()
         if len(atr_series) < 20:
             return None
-
         current_atr = atr_series.iloc[-1]
-        # Percentile rank
         percentile = (atr_series < current_atr).mean()
-
         return float(percentile)
