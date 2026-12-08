@@ -113,7 +113,7 @@ graph LR
 3. **Order-book imbalance:** Binance 20-level OBI above +0.05 for longs, below −0.05 for shorts.
 
 **Risk manager: the part that held up**
-- Live: volatility-targeted sizing (2% daily vol target), cut by 25% in mixed and 50% in risk-off regimes. Fallback and backtest: 1% of equity risked per trade, sized from the stop distance.
+- 1% of equity risked per trade, sized from the stop distance (live, paper and backtest alike), cut by 25% in mixed and 50% in risk-off regimes.
 - 3% daily loss limit on mark-to-market equity, reset at UTC midnight.
 - 1-hour pause after 3 consecutive losses. Max 5 open positions. Minimum R:R of 1.95.
 - Software SL/TP that keeps running when the data feed goes stale, plus exchange-side SL/TP on Bybit as a backstop if the bot itself goes offline.

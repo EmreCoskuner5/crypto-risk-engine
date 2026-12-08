@@ -75,29 +75,13 @@ class RiskManager:
 
         return True, "Approved"
 
-    def calculate_position_size(self, symbol, current_price, stop_loss_price, feature_store=None):
+    def calculate_position_size(self, symbol, current_price, stop_loss_price):
         """
-        Volatility-targeted position sizing with fallback to 1% risk per trade.
+        Size so that hitting the stop loses 1% of equity (less in weaker regimes).
 
-        If feature_store is provided, uses ATR-based vol targeting.
-        Otherwise falls back to fixed 1% risk per trade with regime adjustments.
+        Live, paper and backtest all use this, so live results stay comparable
+        with the backtest.
         """
-        # Try volatility-targeted sizing first
-        if feature_store is not None:
-            vol_size = feature_store.get_volatility_target_size(
-                symbol,
-                self.capital,
-                target_vol_pct=0.02,  # 2% daily vol target
-            )
-            if vol_size is not None and vol_size > 0:
-                # Apply regime adjustment
-                if self.regime == "MIXED":
-                    vol_size *= 0.75
-                elif self.regime == "RISK_OFF":
-                    vol_size *= 0.5
-                return vol_size
-
-        # Fallback: Fixed 1% risk per trade with regime adjustments
         risk_amount = self.capital * 0.01
 
         if self.regime == "MIXED":
