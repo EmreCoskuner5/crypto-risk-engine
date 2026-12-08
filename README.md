@@ -7,7 +7,7 @@
 [![CI](https://github.com/EmreCoskuner5/crypto-risk-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/EmreCoskuner5/crypto-risk-engine/actions)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10+-3776AB?logo=python&logoColor=white)
 ![Exchange: Bybit V5](https://img.shields.io/badge/exchange-Bybit%20V5-F7A600)
-![Tests: 53 passing](https://img.shields.io/badge/tests-53%20passing-2ea44f)
+![Tests: 71 passing](https://img.shields.io/badge/tests-71%20passing-2ea44f)
 ![Status: research](https://img.shields.io/badge/status-research%20%C2%B7%20not%20profitable-lightgrey)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -209,7 +209,7 @@ Want to test your own idea? Change the entry rules in `atomic_trader/backtest/en
 ## 🧪 Tests
 
 ```bash
-pytest -q tests/     # 53 passed
+pytest -q tests/     # 71 passed
 ```
 Covers risk sizing, daily resets, circuit breakers, signal confirmation, backtest mechanics and the Bybit client (request signing, payloads, quantity rounding, error codes).
 
