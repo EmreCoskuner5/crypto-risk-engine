@@ -730,10 +730,7 @@ class AsyncLiveTrader:
 
             can_open, reason = self.risk_manager.can_open_position(symbol, expected_rr, direction=direction)
             if can_open:
-                # Pass feature_store for volatility-targeted sizing
-                size = self.risk_manager.calculate_position_size(
-                    symbol, current_price, stop_loss, feature_store=self.aggregator.store
-                )
+                size = self.risk_manager.calculate_position_size(symbol, current_price, stop_loss)
                 if size > 0:
                     print(f"{Fore.GREEN}[LIVE SIGNAL] Executing {direction} {symbol} @ ${current_price:.2f} (Size: {size:.4f}){Style.RESET_ALL}")
                     context = {

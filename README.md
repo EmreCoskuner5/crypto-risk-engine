@@ -7,7 +7,7 @@
 [![CI](https://github.com/EmreCoskuner5/crypto-risk-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/EmreCoskuner5/crypto-risk-engine/actions)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10+-3776AB?logo=python&logoColor=white)
 ![Exchange: Bybit V5](https://img.shields.io/badge/exchange-Bybit%20V5-F7A600)
-![Tests: 53 passing](https://img.shields.io/badge/tests-53%20passing-2ea44f)
+![Tests: 71 passing](https://img.shields.io/badge/tests-71%20passing-2ea44f)
 ![Status: research](https://img.shields.io/badge/status-research%20%C2%B7%20not%20profitable-lightgrey)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -113,7 +113,7 @@ graph LR
 3. **Order-book imbalance:** Binance 20-level OBI above +0.05 for longs, below −0.05 for shorts.
 
 **Risk manager: the part that held up**
-- Live: volatility-targeted sizing (2% daily vol target), cut by 25% in mixed and 50% in risk-off regimes. Fallback and backtest: 1% of equity risked per trade, sized from the stop distance.
+- 1% of equity risked per trade, sized from the stop distance (live, paper and backtest alike), cut by 25% in mixed and 50% in risk-off regimes.
 - 3% daily loss limit on mark-to-market equity, reset at UTC midnight.
 - 1-hour pause after 3 consecutive losses. Max 5 open positions. Minimum R:R of 1.95.
 - Software SL/TP that keeps running when the data feed goes stale, plus exchange-side SL/TP on Bybit as a backstop if the bot itself goes offline.
@@ -209,7 +209,7 @@ Want to test your own idea? Change the entry rules in `atomic_trader/backtest/en
 ## 🧪 Tests
 
 ```bash
-pytest -q tests/     # 53 passed
+pytest -q tests/     # 71 passed
 ```
 Covers risk sizing, daily resets, circuit breakers, signal confirmation, backtest mechanics and the Bybit client (request signing, payloads, quantity rounding, error codes).
 

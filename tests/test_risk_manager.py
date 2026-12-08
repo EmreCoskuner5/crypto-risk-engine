@@ -69,6 +69,20 @@ def test_position_sizing_regime():
     size_mixed = rm.calculate_position_size("BTCUSDT", 50000, 49000)
     assert size_mixed == 0.075
 
+
+@pytest.mark.parametrize("regime, risk_pct", [("RISK_ON", 0.01), ("MIXED", 0.0075), ("RISK_OFF", 0.005)])
+@pytest.mark.parametrize("symbol, price", [("BTCUSDT", 47966.2), ("ETHUSDT", 1456.5), ("SOLUSDT", 59.4)])
+@pytest.mark.parametrize("direction", ["LONG", "SHORT"])
+def test_stop_out_loses_fixed_share_of_equity(regime, risk_pct, symbol, price, direction):
+    # Live entries use a 2% stop. Whatever the coin or its price, hitting that stop
+    # must cost the same share of equity. Live once sized from volatility data that
+    # was missing right after a restart, giving positions 500x apart.
+    rm = RiskManager(initial_capital=49583.0)
+    rm.regime = regime
+    stop = price * (0.98 if direction == "LONG" else 1.02)
+    size = rm.calculate_position_size(symbol, price, stop)
+    assert size * abs(price - stop) == pytest.approx(49583.0 * risk_pct)
+
 def test_daily_reset_on_new_day():
     from datetime import datetime, timezone, timedelta
     rm = RiskManager(initial_capital=10000.0)
