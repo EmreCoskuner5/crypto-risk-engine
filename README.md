@@ -7,7 +7,7 @@
 [![CI](https://github.com/EmreCoskuner5/crypto-risk-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/EmreCoskuner5/crypto-risk-engine/actions)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10+-3776AB?logo=python&logoColor=white)
 ![Exchange: Bybit V5](https://img.shields.io/badge/exchange-Bybit%20V5-F7A600)
-![Tests: 71 passing](https://img.shields.io/badge/tests-71%20passing-2ea44f)
+![Tests: 78 passing](https://img.shields.io/badge/tests-78%20passing-2ea44f)
 ![Status: research](https://img.shields.io/badge/status-research%20%C2%B7%20not%20profitable-lightgrey)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -117,7 +117,7 @@ graph LR
 - 3% daily loss limit on mark-to-market equity, reset at UTC midnight.
 - 1-hour pause after 3 consecutive losses. Max 5 open positions. Minimum R:R of 1.95.
 - Software SL/TP that keeps running when the data feed goes stale, plus exchange-side SL/TP on Bybit as a backstop if the bot itself goes offline.
-- Trailing stop and partial take-profit (50% at 1.5R, stop moved to break-even, rest at 3R).
+- Trailing stop and partial take-profit (50% at 1.5R, stop moved to break-even, rest at 3R). The trail is 1.5× the 1-minute ATR, at least 1%; ATR comes from one exchange's closed 1-minute candles.
 
 **Execution**
 - Bybit V5, USDT linear perpetuals, 1x leverage, one-way mode. Bybit Demo Trading by default.
@@ -142,6 +142,7 @@ graph LR
 |---|---|
 | Historical order-book data isn't available, so the backtest uses **candle-body momentum as an OBI proxy** | The backtest does not test the live signal 1:1 |
 | Backtest exits use a fixed 5% target and move the stop to break-even at +1R; live uses partial TPs and trailing | Live trade distribution will differ |
+| Live still trims positions on extreme funding, a BTC/SPY divergence or a position risking over 1.5% of equity; the backtest does not | Rare in practice, but live can exit earlier |
 | Entries fill at the signal candle's close (1h bars) | Slightly optimistic vs. next-bar entry |
 | Funding payments are not modelled | Can add or subtract ~0.01%/8h per position |
 | The live demo log is short (20 trades) and came from an earlier bot version | Its confidence interval (8–42%) is too wide to conclude anything alone |
@@ -209,7 +210,7 @@ Want to test your own idea? Change the entry rules in `atomic_trader/backtest/en
 ## 🧪 Tests
 
 ```bash
-pytest -q tests/     # 71 passed
+pytest -q tests/     # 78 passed
 ```
 Covers risk sizing, daily resets, circuit breakers, signal confirmation, backtest mechanics and the Bybit client (request signing, payloads, quantity rounding, error codes).
 
