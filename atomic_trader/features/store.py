@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections import defaultdict, deque
 from datetime import datetime
 from typing import Any
@@ -45,12 +46,13 @@ class FeatureStore:
         # _latest[symbol] → {feature: latest_value}
         self._latest: dict[str, dict[str, Any]] = defaultdict(dict)
 
-        # Event counter per source (for health monitoring)
+        # Event counter and time of the last event (monotonic) per source, for health monitoring
         self._event_counts: dict[str, int] = defaultdict(int)
+        self._last_event_at: dict[str, float] = {}
 
         # _candles[symbol][source] → deque of closed candles (open_time, high, low, close).
         # Kept per exchange feed so ATR never mixes one exchange's high with
-        # another's close, or with TradingView's hourly close.
+        # another's close, or with an hourly feed's numbers.
         self._candles: dict[str, dict[str, deque[tuple[Any, float, float, float]]]] = (
             defaultdict(lambda: defaultdict(lambda: deque(maxlen=max_history)))
         )
@@ -75,6 +77,7 @@ class FeatureStore:
             self._latest[sym]["_event_type"] = event.event_type
             self._latest[sym]["_updated_at"] = ts
             self._event_counts[event.source] += 1
+            self._last_event_at[event.source] = time.monotonic()
 
     # ── Read API ──────────────────────────────────────────────────────────────
 
@@ -122,6 +125,11 @@ class FeatureStore:
     def source_health(self) -> dict[str, int]:
         """Return total events received per source."""
         return dict(self._event_counts)
+
+    def seconds_since_last_event(self, source: str) -> float | None:
+        """Seconds since the source's last event, or None if it never sent one."""
+        last = self._last_event_at.get(source)
+        return None if last is None else time.monotonic() - last
 
     def __repr__(self) -> str:
         syms = len(self._latest)

@@ -26,6 +26,10 @@ async def _call(func, *args, **kwargs):
 WORST_PERFORMER_MIN_LOSS = 0.005
 WORST_PERFORMER_COOLDOWN = 3600
 
+# The trend and volatility regime is refreshed every minute from closed 1h
+# candles. Older than this means the feed has stopped: open nothing new.
+MAX_REGIME_AGE_SEC = 15 * 60
+
 
 class AsyncLiveTrader:
     def __init__(self, aggregator, interval=60):
@@ -65,7 +69,7 @@ class AsyncLiveTrader:
     async def _compute_multi_factor_regime(self):
         """
         Multi-factor regime detection combining:
-        1. BTC Trend (from TradingView)
+        1. BTC Trend (EMA 20 vs 50 on Bybit 1h candles)
         2. BTC Dominance (from CoinGlass OI or market cap)
         3. Alt Season Indicator (ETH/BTC ratio, alt breadth)
         4. Market Breadth (advancing vs declining symbols)
@@ -75,7 +79,7 @@ class AsyncLiveTrader:
         store = self.aggregator.store
 
         # ── 1. BTC Trend (primary driver) ─────────────────────────────────────
-        btc_trend = store.get("BTCUSDT", "trend_regime", default=0)  # -2 to +2
+        btc_trend = store.get("BTCUSDT", "trend_regime", default=0)  # -1, 0 or +1
 
         # ── 2. BTC Dominance proxy ───────────────────────────────────────────
         # Use BTC market cap vs total crypto market cap approximation
@@ -199,7 +203,9 @@ class AsyncLiveTrader:
         )
 
         # Max possible: 3*2 + 1.5*2 + 1*1 + 2*2 + 1*1 + 1*1 + 0.5*1 = 6 + 3 + 1 + 4 + 1 + 1 + 0.5 = 16.5
-        # Normalize to -10 to +10 range for thresholds
+        # Normalize to -10 to +10 range for thresholds.
+        # The BTC trend is now -1..+1 (EMA cross; TradingView gave -2..+2), so
+        # the real maximum is 13.5. 16.5 is kept so the other factors weigh the same.
         normalized_score = score / 16.5 * 10
 
         # Store for logging/debugging
@@ -689,6 +695,13 @@ class AsyncLiveTrader:
         age = (datetime.now(timezone.utc) - price_ts).total_seconds()
         if age > 30:
             print(f"{Fore.YELLOW}[!] {symbol} PRICE verisi {age:.0f}sn eski — yeni pozisyon açılmıyor{Style.RESET_ALL}")
+            return
+
+        regime_ts = latest.get("_trend_regime_ts")
+        regime_age = (datetime.now(timezone.utc) - regime_ts).total_seconds() if regime_ts else None
+        if regime_age is None or regime_age > MAX_REGIME_AGE_SEC:
+            when = "none yet" if regime_age is None else f"{regime_age / 60:.0f} min old"
+            print(f"{Fore.YELLOW}[!] {symbol} no fresh trend data ({when}) — no new positions{Style.RESET_ALL}")
             return
 
         # 3+ Confirmations using LIVE REAL-TIME DATA

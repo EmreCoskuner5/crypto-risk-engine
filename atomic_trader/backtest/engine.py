@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 from colorama import Fore, Style
 
+from atomic_trader.regime import add_regime_columns
 from atomic_trader.risk_manager import RiskManager
 
 logger = logging.getLogger(__name__)
@@ -109,24 +110,9 @@ class BacktestEngine:
     def prepare_indicators(self) -> pd.DataFrame:
         df = self.raw_data.copy()
 
-        # 1. Trend Regime: EMA 20 & EMA 50
-        df["ema_20"] = df["close"].ewm(span=20, adjust=False).mean()
-        df["ema_50"] = df["close"].ewm(span=50, adjust=False).mean()
-        df["trend_regime"] = 0
-        df.loc[df["ema_20"] > df["ema_50"], "trend_regime"] = 1
-        df.loc[df["ema_20"] < df["ema_50"], "trend_regime"] = -1
-
-        # 2. Volatility Regime: Bollinger Bands (20, 2)
-        bb_basis = df["close"].rolling(window=20).mean()
-        bb_std = df["close"].rolling(window=20).std()
-        bb_upper = bb_basis + (bb_std * 2)
-        bb_lower = bb_basis - (bb_std * 2)
-        df["bb_width"] = (bb_upper - bb_lower) / bb_basis
-
-        # 0 = low vol, 1 = med vol, 2 = high vol (> 5% band width)
-        df["vol_regime"] = 0
-        df.loc[df["bb_width"] > 0.025, "vol_regime"] = 1
-        df.loc[df["bb_width"] > 0.05, "vol_regime"] = 2
+        # 1 & 2. Trend (EMA 20 vs 50) and volatility (Bollinger 20, 2) regimes,
+        # shared with the live hourly-candle feed.
+        df = add_regime_columns(df)
 
         # 3. Order Book Imbalance / Momentum proxy:
         # Normalized candle body momentum smoothed over 3 periods
