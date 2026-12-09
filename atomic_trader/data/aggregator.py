@@ -5,6 +5,7 @@ import asyncio
 import logging
 import os
 import signal
+import time
 from datetime import datetime, timezone
 
 from atomic_trader.data.base import DataSourceBase
@@ -14,6 +15,20 @@ from atomic_trader.features.store import FeatureStore
 logger = logging.getLogger(__name__)
 
 HEARTBEAT_INTERVAL = 30  # seconds
+SILENT_AFTER = 20 * 60   # a connected source with no events for this long shows 🟡
+
+
+def status_icon(connected: bool, silent_for: float | None, uptime: float) -> str:
+    """🔴 disconnected, 🟡 connected but sending nothing, 🟢 healthy.
+
+    silent_for is None when the source has never sent an event; it then counts
+    as silent since start-up.
+    """
+    if not connected:
+        return "🔴"
+    if (uptime if silent_for is None else silent_for) > SILENT_AFTER:
+        return "🟡"
+    return "🟢"
 
 
 class DataAggregator:
@@ -37,6 +52,7 @@ class DataAggregator:
         self.bus: DataBus = DataBus()
         self.store: FeatureStore = FeatureStore()
         self._sources: list[DataSourceBase] = []
+        self._started_at = time.monotonic()
 
         # Wire FeatureStore as a bus subscriber
         self.bus.subscribe(self.store.handle)
@@ -53,6 +69,7 @@ class DataAggregator:
         """
         if not self._sources:
             raise ValueError("No data sources registered. Call add_source() first.")
+        self._started_at = time.monotonic()
 
         logger.info(
             f"🚀 DataAggregator starting with {len(self._sources)} source(s): "
@@ -90,8 +107,9 @@ class DataAggregator:
             health = self.store.source_health()
             symbols = self.store.get_symbols()
 
+            uptime = time.monotonic() - self._started_at
             source_status = " | ".join(
-                f"{'🟢' if s.is_connected else '🔴'} {s.name}"
+                f"{status_icon(s.is_connected, self.store.seconds_since_last_event(s.name), uptime)} {s.name}"
                 for s in self._sources
             )
             event_summary = " | ".join(
@@ -116,9 +134,9 @@ def build_default_aggregator(
     """
     from atomic_trader.data.sources import (
         BinanceSource,
+        BybitHourlyRegimeSource,
         BybitSource,
         CoinglassSource,
-        TradingViewSource,
         YFinanceSource,
     )
 
@@ -130,6 +148,6 @@ def build_default_aggregator(
     agg.add_source(BybitSource(symbols=[s for s in crypto if s in ["BTCUSDT", "ETHUSDT"]]))
     if os.getenv("COINGLASS_API_KEY"):
         agg.add_source(CoinglassSource(symbols=[s.replace("USDT", "") for s in crypto]))
-    agg.add_source(TradingViewSource(include_equity=True))
+    agg.add_source(BybitHourlyRegimeSource(symbols=crypto))
     agg.add_source(YFinanceSource(symbols=equity))
     return agg

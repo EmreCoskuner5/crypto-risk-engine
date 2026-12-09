@@ -9,7 +9,6 @@ requests>=2.31.0
 certifi>=2023.7.22
 
 # Market Data & Analysis
-tradingview_ta>=3.3.0
 yfinance>=0.2.36
 
 # Infrastructure & Storage

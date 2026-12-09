@@ -31,7 +31,7 @@ def _print_banner() -> None:
 def cmd_live_data(verbose: bool = False) -> None:
     """
     Start the live data aggregator.
-    Pulls from: Binance WS, Bybit WS, CoinGlass REST, TradingView TA, Yahoo Finance.
+    Pulls from: Binance WS, Bybit WS, Bybit 1h klines, CoinGlass REST, Yahoo Finance.
     """
     _setup_logging(verbose)
     _print_banner()

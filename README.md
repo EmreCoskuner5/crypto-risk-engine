@@ -4,14 +4,14 @@
 
 **An async crypto trading engine with a risk manager built first, and an honest scorecard of what the strategy actually does.**
 
-**At a glance:** Python · asyncio · Bybit V5 · Prometheus + Grafana · Docker Compose · 78 pytest tests · GitHub Actions CI
+**At a glance:** Python · asyncio · Bybit V5 · Prometheus + Grafana · Docker Compose · 91 pytest tests · GitHub Actions CI
 
 **What it shows:** fail-safe risk management (stale-data handling, circuit breakers, exchange-side SL/TP) and reproducible, honestly reported backtesting.
 
 [![CI](https://github.com/EmreCoskuner5/crypto-risk-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/EmreCoskuner5/crypto-risk-engine/actions)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10+-3776AB?logo=python&logoColor=white)
 ![Exchange: Bybit V5](https://img.shields.io/badge/exchange-Bybit%20V5-F7A600)
-![Tests: 78 passing](https://img.shields.io/badge/tests-78%20passing-2ea44f)
+![Tests: 91 passing](https://img.shields.io/badge/tests-91%20passing-2ea44f)
 ![Status: research](https://img.shields.io/badge/status-research%20%C2%B7%20not%20profitable-lightgrey)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -89,7 +89,7 @@ graph LR
     subgraph Market data
         B[Binance WS<br/>20-level order book]
         BY[Bybit WS<br/>tickers · klines]
-        TV[TradingView TA]
+        BH[Bybit REST<br/>1h klines]
         YF[Yahoo Finance]
     end
 
@@ -105,7 +105,7 @@ graph LR
 
     B --> DA
     BY --> DA
-    TV --> DA
+    BH --> DA
     YF --> DA
     LT --> EX
     LT --> OBS[Prometheus · Grafana · CSV log]
@@ -114,6 +114,7 @@ graph LR
 **Signal: three confirmations before any entry**
 1. **Volatility:** Bollinger band width below 5% (no entries during volatility blow-ups).
 2. **Trend:** EMA(20) above / below EMA(50).
+   Trend and volatility both come from closed Bybit 1h candles, computed by the backtest's own code (`atomic_trader/regime.py`). Live opens nothing if that data is over 15 minutes old.
 3. **Order-book imbalance:** Binance 20-level OBI above +0.05 for longs, below −0.05 for shorts.
 
 **Risk manager: the part that held up**
@@ -147,6 +148,7 @@ graph LR
 | Historical order-book data isn't available, so the backtest uses **candle-body momentum as an OBI proxy** | The backtest does not test the live signal 1:1 |
 | Backtest exits use a fixed 5% target and move the stop to break-even at +1R; live uses partial TPs and trailing | Live trade distribution will differ |
 | Live still trims positions on extreme funding, a BTC/SPY divergence or a position risking over 1.5% of equity; the backtest does not | Rare in practice, but live can exit earlier |
+| Live sizes by a multi-factor market regime (25% smaller when mixed; 50% smaller in risk-off, where only BTC may go long); the backtest always uses full size | Live risks less per trade in weak markets |
 | Entries fill at the signal candle's close (1h bars) | Slightly optimistic vs. next-bar entry |
 | Funding payments are not modelled | Can add or subtract ~0.01%/8h per position |
 | The live demo log is short (20 trades) and came from an earlier bot version | Its confidence interval (8–42%) is too wide to conclude anything alone |
@@ -214,7 +216,7 @@ Want to test your own idea? Change the entry rules in `atomic_trader/backtest/en
 ## 🧪 Tests
 
 ```bash
-pytest -q tests/     # 78 passed
+pytest -q tests/     # 91 passed
 ```
 Covers risk sizing, daily resets, circuit breakers, signal confirmation, backtest mechanics and the Bybit client (request signing, payloads, quantity rounding, error codes).
 
@@ -223,7 +225,7 @@ Covers risk sizing, daily resets, circuit breakers, signal confirmation, backtes
 
 ```
 atomic_trader/
-├── data/            # Binance, Bybit, TradingView, Yahoo, CoinGlass sources + aggregator
+├── data/            # Binance, Bybit (WS + 1h klines), Yahoo, CoinGlass sources + aggregator
 ├── features/        # in-memory feature store (OBI, regimes, ATR)
 ├── exchange/        # Bybit V5 REST client
 ├── backtest/        # kline loader + bar-by-bar engine

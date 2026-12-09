@@ -22,7 +22,7 @@ class DataEvent:
     before publishing to the DataBus.
     """
 
-    source: str        # "binance" | "bybit" | "coinglass" | "tradingview" | "yfinance"
+    source: str        # "binance" | "bybit" | "bybit_1h" | "coinglass" | "yfinance"
     event_type: str    # "price" | "funding" | "orderbook" | "regime" | "equity" | "open_interest"
     symbol: str        # "BTCUSDT", "ETHUSDT", "AAPL"
     timestamp: datetime
