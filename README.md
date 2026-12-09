@@ -1,8 +1,12 @@
 <div align="center">
 
-# ⚛️ Atomic Trader
+# ⚛️ crypto-risk-engine
 
 **An async crypto trading engine with a risk manager built first, and an honest scorecard of what the strategy actually does.**
+
+**At a glance:** Python · asyncio · Bybit V5 · Prometheus + Grafana · Docker Compose · 78 pytest tests · GitHub Actions CI
+
+**What it shows:** fail-safe risk management (stale-data handling, circuit breakers, exchange-side SL/TP) and reproducible, honestly reported backtesting.
 
 [![CI](https://github.com/EmreCoskuner5/crypto-risk-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/EmreCoskuner5/crypto-risk-engine/actions)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10+-3776AB?logo=python&logoColor=white)
