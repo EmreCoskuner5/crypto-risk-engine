@@ -4,8 +4,8 @@ A laptop sleeps, runs out of battery and goes to class. The bot should not. Thes
 files move it to a small always-on Linux server (tested target: Ubuntu 24.04,
 1 vCPU / 1 GB RAM; the bot itself uses ~110 MB and ~3% CPU).
 
-**Pick a region in Europe** (e.g. DigitalOcean FRA1 or AMS3). Bybit and Binance
-refuse requests from US IP addresses.
+**Pick a region in Europe** (e.g. DigitalOcean FRA1, Azure Germany West Central).
+Bybit and Binance refuse requests from US IP addresses.
 
 | File | What it does |
 |---|---|
@@ -23,10 +23,13 @@ refuse requests from US IP addresses.
 ## 2. Set it up (once)
 
 ```bash
-ssh root@<server-ip>
-curl -fsSL https://raw.githubusercontent.com/EmreCoskuner5/crypto-risk-engine/main/deploy/setup_server.sh | bash
+ssh <admin-user>@<server-ip>   # root on DigitalOcean/Hetzner, azureuser on Azure
+curl -fsSL https://raw.githubusercontent.com/EmreCoskuner5/crypto-risk-engine/main/deploy/setup_server.sh | sudo bash
 exit
 ```
+
+The script gives the `bot` user the same SSH keys you just logged in with, so
+everything after this step uses `bot@<server-ip>`.
 
 ## 3. Move the bot over
 
