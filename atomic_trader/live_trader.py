@@ -527,18 +527,14 @@ class AsyncLiveTrader:
                     await self._close_position(symbol, pos, current_price, reason="DRAWDOWN_5PCT")
             return
 
-        # 2. Volatility spike detection
+        # 2. Volatility spike: warn only.
+        # The 1m ATR is in the top 5% of the last ~100 minutes about 7% of the
+        # time, so cutting positions here halved nearly every trade within a few
+        # hours. The backtest has no such cut, so live no longer makes one.
         for symbol in self.symbols_to_track:
-            atr = store.get_atr(symbol, period=14)
             atr_pct = store.get_atr_percentile(symbol, lookback=100, period=14)
-            if atr_pct is not None and atr_pct > 0.95:  # Top 5% of volatility
-                print(f"{Fore.RED}[CIRCUIT BREAKER] {symbol} ATR in 95th percentile ({atr_pct:.1%}) — Extreme volatility!{Style.RESET_ALL}")
-                # Reduce position sizes or halt new entries
-                if symbol in self.risk_manager.positions:
-                    pos = self.risk_manager.positions[symbol]
-                    current_price = store.get(symbol, "price", 0)
-                    if current_price > 0:
-                        await self._reduce_once(symbol, pos, 0.5, current_price, reason="VOL_SPIKE_REDUCE")
+            if atr_pct is not None and atr_pct > 0.95:
+                print(f"{Fore.YELLOW}[WARNING] {symbol} 1m ATR in the top 5% of the last 100 minutes ({atr_pct:.1%}){Style.RESET_ALL}")
 
         # 3. Funding rate extremes
         for symbol in self.symbols_to_track:

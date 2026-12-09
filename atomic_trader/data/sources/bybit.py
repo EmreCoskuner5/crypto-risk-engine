@@ -265,6 +265,7 @@ class BybitSource(DataSourceBase):
             symbol=symbol,
             timestamp=datetime.now(timezone.utc),
             data={
+                "open_time": int(d["start"]),
                 "open": float(d["open"]),
                 "high": float(d["high"]),
                 "low": float(d["low"]),

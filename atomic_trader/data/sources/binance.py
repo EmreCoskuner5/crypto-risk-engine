@@ -259,6 +259,7 @@ class BinanceSource(DataSourceBase):
             symbol=symbol,
             timestamp=datetime.now(timezone.utc),
             data={
+                "open_time": int(k["t"]),
                 "open": float(k["o"]),
                 "high": float(k["h"]),
                 "low": float(k["l"]),

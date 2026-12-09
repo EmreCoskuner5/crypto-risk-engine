@@ -2,14 +2,17 @@
 import asyncio
 import time
 
+import pytest
+
 from atomic_trader import live_trader
 from atomic_trader.live_trader import AsyncLiveTrader
 
 
 class _Store:
-    def __init__(self, atr_pct=0.0, prices=None):
+    def __init__(self, atr_pct=0.0, prices=None, funding=None):
         self.atr_pct = atr_pct
         self.prices = prices or {}
+        self.funding = funding or {}
 
     def get_atr(self, symbol, period=14):
         return 1.0
@@ -20,6 +23,8 @@ class _Store:
     def get(self, symbol, key, default=0):
         if key == "price":
             return self.prices.get(symbol, default)
+        if key == "funding_rate":
+            return self.funding.get(symbol, default)
         return default
 
 
@@ -53,8 +58,8 @@ def _trader(positions, store):
     return t
 
 
-def _pos(size, entry=100.0, pnl=0.0, sl=0.0):
-    return {"direction": "SHORT", "size": size, "entry_price": entry, "pnl": pnl, "stop_loss": sl}
+def _pos(size, entry=100.0, pnl=0.0, sl=0.0, direction="SHORT"):
+    return {"direction": direction, "size": size, "entry_price": entry, "pnl": pnl, "stop_loss": sl}
 
 
 def _ticks(t, n):
@@ -62,17 +67,32 @@ def _ticks(t, n):
         asyncio.run(t._check_circuit_breakers())
 
 
-def test_vol_spike_halves_position_only_once():
+def test_vol_spike_only_warns():
+    # A 1m ATR in the top 5% of the last 100 minutes happens ~7% of the time;
+    # cutting on it halved nearly every trade, and the backtest has no such cut.
     positions = {"SOLUSDT": _pos(70.0)}
     t = _trader(positions, _Store(atr_pct=0.99, prices={"SOLUSDT": 100.0}))
     _ticks(t, 10)
-    assert t.partial_calls == [("SOLUSDT", 35.0, "VOL_SPIKE_REDUCE")]
-    assert positions["SOLUSDT"]["size"] == 35.0
+    assert t.partial_calls == [] and t.close_calls == []
+    assert positions["SOLUSDT"]["size"] == 70.0
+
+
+def _long_with_high_funding(size):
+    positions = {"ETHUSDT": _pos(size, direction="LONG")}
+    return positions, _Store(prices={"ETHUSDT": 100.0}, funding={"ETHUSDT": 0.002})
+
+
+def test_reduction_happens_only_once():
+    positions, store = _long_with_high_funding(70.0)
+    t = _trader(positions, store)
+    _ticks(t, 10)
+    assert t.partial_calls == [("ETHUSDT", 21.0, "HIGH_FUNDING_REDUCE")]
+    assert positions["ETHUSDT"]["size"] == pytest.approx(49.0)
 
 
 def test_reduction_below_exchange_minimum_is_not_retried():
-    positions = {"ETHUSDT": _pos(0.01)}
-    t = _trader(positions, _Store(atr_pct=0.99, prices={"ETHUSDT": 100.0}))
+    positions, store = _long_with_high_funding(0.01)
+    t = _trader(positions, store)
     calls = []
 
     async def too_small(symbol, pos, qty, price, reason):
@@ -81,12 +101,12 @@ def test_reduction_below_exchange_minimum_is_not_retried():
 
     t._partial_close_position = too_small
     _ticks(t, 5)
-    assert calls == ["VOL_SPIKE_REDUCE"]
+    assert calls == ["HIGH_FUNDING_REDUCE"]
 
 
 def test_failed_reduction_is_retried_next_tick():
-    positions = {"ETHUSDT": _pos(1.0)}
-    t = _trader(positions, _Store(atr_pct=0.99, prices={"ETHUSDT": 100.0}))
+    positions, store = _long_with_high_funding(1.0)
+    t = _trader(positions, store)
     calls = []
 
     async def failing(symbol, pos, qty, price, reason):
