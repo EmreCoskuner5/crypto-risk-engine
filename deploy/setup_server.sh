@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # One-time setup of a fresh Ubuntu 24.04 server for the live trader.
 #
-# Run as root on the server:
-#   curl -fsSL https://raw.githubusercontent.com/EmreCoskuner5/crypto-risk-engine/main/deploy/setup_server.sh | bash
+# Run as root (or with sudo) on the server:
+#   curl -fsSL https://raw.githubusercontent.com/EmreCoskuner5/crypto-risk-engine/main/deploy/setup_server.sh | sudo bash
 #
 # It creates a `bot` user, clones the repo into /home/bot/crypto-risk-engine,
 # builds the virtualenv and installs the systemd service. The service does not
@@ -15,7 +15,7 @@ APP_DIR=/home/$BOT_USER/crypto-risk-engine
 TZ_NAME="${TZ_NAME:-Europe/Prague}"   # trade_history.csv uses local time; keep it the same as the Mac
 
 if [[ $EUID -ne 0 ]]; then
-  echo "Run this as root." >&2
+  echo "Run this as root or with sudo." >&2
   exit 1
 fi
 
@@ -39,8 +39,21 @@ if ! id -u "$BOT_USER" >/dev/null 2>&1; then
   adduser --disabled-password --gecos "" "$BOT_USER"
 fi
 install -d -m 700 -o "$BOT_USER" -g "$BOT_USER" /home/$BOT_USER/.ssh
-if [[ -f /root/.ssh/authorized_keys ]]; then
-  install -m 600 -o "$BOT_USER" -g "$BOT_USER" /root/.ssh/authorized_keys /home/$BOT_USER/.ssh/authorized_keys
+# Take the keys of whoever logged in: root on DigitalOcean/Hetzner, the admin user
+# (e.g. azureuser) on Azure/AWS, where root's file only says "log in as ...".
+KEY_SRC=/root/.ssh/authorized_keys
+if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
+  KEY_SRC="$(getent passwd "$SUDO_USER" | cut -d: -f6)/.ssh/authorized_keys"
+fi
+# Drop forced-command prefixes (no-port-forwarding,...,command="...") and keep the keys.
+KEYS=""
+if [[ -f $KEY_SRC ]]; then
+  KEYS=$(grep -oE '(sk-)?(ssh-(ed25519|rsa)|ecdsa-sha2-[a-z0-9-]+)(@openssh\.com)? [A-Za-z0-9+/=]+.*' "$KEY_SRC" || true)
+fi
+if [[ -n $KEYS ]]; then
+  printf '%s\n' "$KEYS" | install -m 600 -o "$BOT_USER" -g "$BOT_USER" /dev/stdin /home/$BOT_USER/.ssh/authorized_keys
+else
+  echo "  warning: no SSH key found in $KEY_SRC; add your public key to /home/$BOT_USER/.ssh/authorized_keys yourself" >&2
 fi
 
 echo "[4/7] Code"
