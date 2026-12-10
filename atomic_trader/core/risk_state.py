@@ -10,8 +10,11 @@ already applied, partial take-profits, break-even / trailing stop, journal
 trade id and excursions). Otherwise a restart re-applies one-shot reductions
 and moves a break-even stop back to the initial stop.
 
-Only state that is still meaningful is restored: a pause that has already
-expired is dropped, the daily baseline is kept only for the same UTC day, and
+It also keeps the time each symbol last closed, so a restart does not lift
+the one-hour re-entry cooldown.
+
+Only state that is still meaningful is restored: a pause or cooldown that has
+already expired is dropped, the daily baseline is kept only for the same UTC day, and
 position state only for a position with the same direction and entry price.
 """
 from __future__ import annotations
@@ -21,6 +24,8 @@ import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+
+from atomic_trader.risk_manager import REENTRY_COOLDOWN_SEC
 
 DEFAULT_STATE_PATH = Path(__file__).resolve().parents[2] / ".risk_state.json"
 
@@ -45,6 +50,7 @@ class RiskStateStore:
             "consecutive_losses": int(rm.consecutive_losses),
             "daily_start_capital": float(rm.daily_start_capital),
             "daily_date": rm.last_reset_date.isoformat(),
+            "last_exit_at": {sym: float(t) for sym, t in rm.last_exit_at.items()},
             "positions": {
                 sym: {"direction": pos.get("direction"), "entry_price": pos.get("entry_price"),
                       **{k: pos[k] for k in POSITION_FIELDS if k in pos}}
@@ -79,6 +85,11 @@ class RiskStateStore:
         if halt_until > now:
             rm.halt_until = max(rm.halt_until, halt_until)
             notes.append(f"trading paused for another {int((halt_until - now) // 60)} min")
+
+        for sym, t in (state.get("last_exit_at") or {}).items():
+            if now - float(t) < REENTRY_COOLDOWN_SEC:
+                rm.last_exit_at[sym] = max(rm.last_exit_at.get(sym, 0.0), float(t))
+                notes.append(f"{sym} re-entry cooldown {int((REENTRY_COOLDOWN_SEC - (now - float(t))) // 60)} min")
 
         rm.consecutive_losses = int(state.get("consecutive_losses") or 0)
         if rm.consecutive_losses:

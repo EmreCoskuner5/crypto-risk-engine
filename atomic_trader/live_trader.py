@@ -435,6 +435,7 @@ class AsyncLiveTrader:
         for symbol in list(local_positions.keys()):
             if symbol not in live_positions:
                 closed = local_positions.pop(symbol)
+                self.risk_manager.record_exit(symbol)
                 realized_pnl = closed.get('pnl', 0.0)
                 self.risk_manager.update_capital_after_trade(realized_pnl)
                 self._log_trade(symbol, closed, realized_pnl, reason="EXCHANGE_CLOSED", qty=closed.get('size'))
@@ -668,6 +669,7 @@ class AsyncLiveTrader:
             # Fully closed by partial TPs (TP2) — nothing left to manage
             if pos.get('size', 0) <= 0:
                 self.risk_manager.positions.pop(symbol, None)
+                self.risk_manager.record_exit(symbol)
                 return
 
             # ── Software-managed SL/TP ──────────────────────────────
@@ -904,6 +906,7 @@ class AsyncLiveTrader:
         realized_pnl = pos.get('pnl', 0.0)
         self.risk_manager.update_capital_after_trade(realized_pnl)
         del self.risk_manager.positions[symbol]
+        self.risk_manager.record_exit(symbol)
         self._log_trade(symbol, pos, realized_pnl, reason=reason, qty=qty, exit_price=current_price)
         print(f"{Fore.CYAN}[CAPITAL] Realized PnL: ${realized_pnl:.2f} | New Capital: ${self.risk_manager.capital:.2f}{Style.RESET_ALL}")
 
