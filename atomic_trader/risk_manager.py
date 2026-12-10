@@ -2,6 +2,12 @@ import time
 from datetime import datetime, timezone
 from colorama import Fore, Style
 
+# After a position on a symbol closes, no new entry on that symbol for this long.
+# The backtest can re-enter at the earliest on the next 1h bar; without this,
+# live re-entered 11 seconds after a stop-out.
+REENTRY_COOLDOWN_SEC = 3600
+
+
 class RiskManager:
     def __init__(self, initial_capital=10000.0):
         self.capital = initial_capital
@@ -11,6 +17,7 @@ class RiskManager:
         self.positions = {} # symbol -> {size, entry_price, adds, pnl}
         self.consecutive_losses = 0
         self.halt_until = 0 # timestamp
+        self.last_exit_at = {}  # symbol -> time its last position fully closed
         self.regime = "RISK_ON" # RISK_ON, RISK_OFF, MIXED
 
     def get_mark_to_market_capital(self):
@@ -54,11 +61,20 @@ class RiskManager:
         else:
             self.consecutive_losses = 0
 
+    def record_exit(self, symbol, current_time=None):
+        """Start the re-entry cooldown for a symbol whose position just fully closed."""
+        self.last_exit_at[symbol] = current_time if current_time is not None else time.time()
+
     def can_open_position(self, symbol, expected_rr, direction="LONG", current_time=None, current_date=None, silent=False):
         """Check all risk rules before opening a trade"""
         now_ts = current_time if current_time is not None else time.time()
         if now_ts < self.halt_until:
             return False, "Paused due to consecutive losses"
+
+        last_exit = self.last_exit_at.get(symbol)
+        if last_exit is not None and now_ts - last_exit < REENTRY_COOLDOWN_SEC:
+            left = (REENTRY_COOLDOWN_SEC - (now_ts - last_exit)) / 60
+            return False, f"{symbol} closed recently, re-entry cooldown ({left:.0f} min left)"
 
         if self.check_daily_loss(current_date=current_date, silent=silent):
             return False, "Daily loss limit reached"
