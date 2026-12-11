@@ -254,7 +254,7 @@ class AsyncLiveTrader:
         print(f"{Fore.YELLOW}[!] Waiting 15 seconds for initial data collection...{Style.RESET_ALL}")
         await asyncio.sleep(15)
 
-        # Detect INITIAL regime BEFORE loading positions
+        # Detect the initial regime (affects new entries only, not open positions)
         await self._detect_regime()
 
         await self._sync_account_balance()
@@ -363,60 +363,66 @@ class AsyncLiveTrader:
             print(f"{Fore.YELLOW}[!] Failed to sync account balance from Bybit: {e}{Style.RESET_ALL}")
 
     async def _load_existing_positions(self):
-        """Startup routine: Load existing positions from Bybit to prevent ghost positions.
-        Filter: Don't load positions that violate current regime (e.g., LONG in RISK_OFF)"""
+        """Startup routine: take over the positions already open on Bybit.
+
+        Whatever the market regime, a restart must not close a position or move
+        its SL/TP: RISK_OFF only limits new entries."""
         try:
             live_positions = await _call(self.exchange.get_positions)
         except Exception as e:
+            # The first tick's _reconcile_positions adopts them instead.
             print(f"{Fore.RED}[!] Could not load existing positions: {e}{Style.RESET_ALL}")
             return
 
-        loaded_count = 0
         for p in live_positions:
-            symbol = p["symbol"]
-            direction = p["direction"]
-            entry_price = p["entry_price"]
-            qty = p["qty"]
+            print(f"{Fore.GREEN}[+] Loaded existing position: {p['symbol']} {p['direction']} "
+                  f"Qty={p['qty']} Entry=${p['entry_price']:.2f}{Style.RESET_ALL}")
+            self._adopt_position(p, order_id='pre-existing')
 
-            # Check regime alignment before loading
-            # In RISK_OFF: block LONGs (except BTCUSDT)
-            if self.risk_manager.regime == "RISK_OFF" and direction == "LONG" and symbol != "BTCUSDT":
-                print(f"{Fore.YELLOW}[!] {symbol} {direction} violates current RISK_OFF regime. Loading and scheduling immediate liquidation!{Style.RESET_ALL}")
-                sl = entry_price * 1.001 if direction == "LONG" else entry_price * 0.999
-                tp = entry_price * 0.999 if direction == "LONG" else entry_price * 1.001
-            else:
-                sl = entry_price * 0.98 if direction == "LONG" else entry_price * 1.02
-                tp = entry_price * 1.05 if direction == "LONG" else entry_price * 0.95
+        if live_positions:
+            print(f"{Fore.GREEN}[+] {len(live_positions)} existing positions loaded.{Style.RESET_ALL}")
 
-            self.risk_manager.positions[symbol] = {
-                'direction': direction,
-                'size': qty,
-                'entry_price': entry_price,
-                'adds': 0,
-                'pnl': p["unrealized_pnl"],
-                'order_id': 'pre-existing',
-                'stop_loss': sl,
-                'take_profit': tp,
-                'initial_stop_loss': sl,
-                'initial_take_profit': tp,
-                'trailing_stop': sl,
-                'tp1_hit': False,
-                'tp2_hit': False,
-                'partial_closed': 0.0,
-                'breakeven_moved': False,
-                'trade_id': new_trade_id(symbol),
-                'loaded_from_exchange': True,
-            }
-            loaded_count += 1
-            print(f"{Fore.GREEN}[+] Loaded existing position: {symbol} {direction} Qty={qty} Entry=${entry_price:.2f}{Style.RESET_ALL}")
-            pos = self.risk_manager.positions[symbol]
-            if self.risk_manager.regime != "RISK_OFF" or direction != "LONG" or symbol == "BTCUSDT":
-                if self.risk_state.restore_position(symbol, pos):
-                    print(f"{Fore.YELLOW}[RISK STATE] {symbol}: kept SL ${pos['stop_loss']:.2f}, "
-                          f"TP ${pos['take_profit']:.2f}, reductions {pos.get('reductions') or '-'}{Style.RESET_ALL}")
+    def _adopt_position(self, live: dict, order_id: str) -> None:
+        """Start managing a position that is open on Bybit but not in local state.
 
-        if loaded_count > 0:
-            print(f"{Fore.GREEN}[+] {loaded_count} existing positions loaded.{Style.RESET_ALL}")
+        SL/TP, best source first: what the bot saved before a restart, the SL/TP
+        attached to the position on Bybit, the strategy's 2% / 5%."""
+        symbol, direction, entry_price = live["symbol"], live["direction"], live["entry_price"]
+        is_long = direction == "LONG"
+        default_sl = entry_price * (0.98 if is_long else 1.02)
+        default_tp = entry_price * (1.05 if is_long else 0.95)
+        sl = live.get("stop_loss") or default_sl
+        tp = live.get("take_profit") or default_tp
+
+        pos = {
+            'direction': direction,
+            'size': live["qty"],
+            'entry_price': entry_price,
+            'adds': 0,
+            'pnl': live["unrealized_pnl"],
+            'order_id': order_id,
+            'stop_loss': sl,
+            'take_profit': tp,
+            # The strategy's bracket, not Bybit's SL/TP: it defines 1R for the
+            # partial TPs, and a stop already moved to break-even would make 1R zero.
+            'initial_stop_loss': default_sl,
+            'initial_take_profit': default_tp,
+            'trailing_stop': sl,
+            'tp1_hit': False,
+            'tp2_hit': False,
+            'partial_closed': 0.0,
+            'breakeven_moved': False,
+            'trade_id': new_trade_id(symbol),
+            'loaded_from_exchange': True,
+        }
+        self.risk_manager.positions[symbol] = pos
+
+        if self.risk_state.restore_position(symbol, pos):
+            source = "saved state"
+        else:
+            source = "Bybit" if live.get("stop_loss") and live.get("take_profit") else "Bybit / defaults"
+        print(f"{Fore.YELLOW}[RISK STATE] {symbol}: SL ${pos['stop_loss']:.2f}, TP ${pos['take_profit']:.2f} "
+              f"(from {source}), reductions {pos.get('reductions') or '-'}{Style.RESET_ALL}")
 
     async def _reconcile_positions(self):
         """Exchange'de kapanmış pozisyonları local state'den temizle.
@@ -480,31 +486,10 @@ class AsyncLiveTrader:
         # Check for new positions on exchange not in local state
         for symbol, live in live_positions.items():
             if symbol not in local_positions:
-                # New position appeared on exchange
-                direction = live["direction"]
-                entry_price = live["entry_price"]
-                sl = entry_price * 0.98 if direction == "LONG" else entry_price * 1.02
-                tp = entry_price * 1.05 if direction == "LONG" else entry_price * 0.95
-
-                self.risk_manager.positions[symbol] = {
-                    'direction': direction,
-                    'size': live["qty"],
-                    'entry_price': entry_price,
-                    'adds': 0,
-                    'pnl': live["unrealized_pnl"],
-                    'order_id': 'synced-from-exchange',
-                    'stop_loss': sl,
-                    'take_profit': tp,
-                    'initial_stop_loss': sl,
-                    'initial_take_profit': tp,
-                    'trailing_stop': sl,
-                    'tp1_hit': False,
-                    'tp2_hit': False,
-                    'partial_closed': 0.0,
-                    'breakeven_moved': False,
-                }
-                print(f"{Fore.GREEN}[SYNC] New position detected on exchange: {symbol} {direction} "
-                      f"Qty={live['qty']} Entry=${entry_price:.2f}{Style.RESET_ALL}")
+                # Opened by hand on Bybit, or missed at startup because the query failed
+                print(f"{Fore.GREEN}[SYNC] New position detected on exchange: {symbol} {live['direction']} "
+                      f"Qty={live['qty']} Entry=${live['entry_price']:.2f}{Style.RESET_ALL}")
+                self._adopt_position(live, order_id='synced-from-exchange')
 
     async def _check_circuit_breakers(self):
         """

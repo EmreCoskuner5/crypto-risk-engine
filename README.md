@@ -4,14 +4,14 @@
 
 **An async crypto trading engine with a risk manager built first, and an honest scorecard of what the strategy actually does.**
 
-**At a glance:** Python · asyncio · Bybit V5 · Prometheus + Grafana · Docker Compose · 98 pytest tests · GitHub Actions CI
+**At a glance:** Python · asyncio · Bybit V5 · Prometheus + Grafana · Docker Compose · 117 pytest tests · GitHub Actions CI
 
 **What it shows:** fail-safe risk management (stale-data handling, circuit breakers, exchange-side SL/TP) and reproducible, honestly reported backtesting.
 
 [![CI](https://github.com/EmreCoskuner5/crypto-risk-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/EmreCoskuner5/crypto-risk-engine/actions)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10+-3776AB?logo=python&logoColor=white)
 ![Exchange: Bybit V5](https://img.shields.io/badge/exchange-Bybit%20V5-F7A600)
-![Tests: 98 passing](https://img.shields.io/badge/tests-98%20passing-2ea44f)
+![Tests: 117 passing](https://img.shields.io/badge/tests-117%20passing-2ea44f)
 ![Status: research](https://img.shields.io/badge/status-research%20%C2%B7%20not%20profitable-lightgrey)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -122,6 +122,7 @@ graph LR
 - 3% daily loss limit on mark-to-market equity, reset at UTC midnight.
 - 1-hour pause after 3 consecutive losses. Max 5 open positions. Minimum R:R of 1.95.
 - No new entry on a symbol for 1 hour after its position closes, as in the backtest, which can re-enter only on the next 1h bar. This survives restarts.
+- A restart never closes a position or moves its stop: the bot takes over its saved SL/TP, else the ones on Bybit, else the default 2% / 5%.
 - Software SL/TP that keeps running when the data feed goes stale, plus exchange-side SL/TP on Bybit as a backstop if the bot itself goes offline.
 - Trailing stop and partial take-profit (50% at 1.5R, stop moved to break-even, rest at 3R). The trail is 1.5× the 1-minute ATR, at least 1%; ATR comes from one exchange's closed 1-minute candles.
 
@@ -217,7 +218,7 @@ Want to test your own idea? Change the entry rules in `atomic_trader/backtest/en
 ## 🧪 Tests
 
 ```bash
-pytest -q tests/     # 98 passed
+pytest -q tests/     # 117 passed
 ```
 Covers risk sizing, daily resets, circuit breakers, signal confirmation, backtest mechanics and the Bybit client (request signing, payloads, quantity rounding, error codes).
 

@@ -77,7 +77,8 @@ def test_get_positions_normalises_and_skips_empty():
          "unrealisedPnl": "12.5", "leverage": "1", "liqPrice": ""},
         {"symbol": "ETHUSDT", "side": "", "size": "0", "avgPrice": "0", "unrealisedPnl": "0"},
         {"symbol": "SOLUSDT", "side": "Sell", "size": "3.1", "avgPrice": "150",
-         "unrealisedPnl": "-2", "leverage": "1", "liqPrice": "300"},
+         "unrealisedPnl": "-2", "leverage": "1", "liqPrice": "300",
+         "stopLoss": "153", "takeProfit": ""},
     ]}}
     with patch("urllib.request.urlopen", lambda *a, **k: _FakeResponse(body)):
         positions = c.get_positions()
@@ -86,6 +87,8 @@ def test_get_positions_normalises_and_skips_empty():
     assert positions[0]["direction"] == "LONG" and positions[0]["qty"] == 0.02
     assert positions[0]["liq_price"] == 0
     assert positions[1]["direction"] == "SHORT" and positions[1]["unrealized_pnl"] == -2
+    assert positions[0]["stop_loss"] == 0  # none on the position
+    assert positions[1]["stop_loss"] == 153 and positions[1]["take_profit"] == 0
 
 
 @pytest.mark.parametrize("symbol,qty,expected", [
