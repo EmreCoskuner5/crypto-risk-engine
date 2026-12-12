@@ -58,8 +58,8 @@ def _trader(positions, store):
     return t
 
 
-def _pos(size, entry=100.0, pnl=0.0, sl=0.0, direction="SHORT"):
-    return {"direction": direction, "size": size, "entry_price": entry, "pnl": pnl, "stop_loss": sl}
+def _pos(size, entry=100.0, pnl=0.0, sl=0.0, direction="SHORT", **extra):
+    return {"direction": direction, "size": size, "entry_price": entry, "pnl": pnl, "stop_loss": sl, **extra}
 
 
 def _ticks(t, n):
@@ -136,3 +136,44 @@ def test_worst_performer_closes_once_per_cooldown(monkeypatch):
     monkeypatch.setattr(live_trader.time, "time", lambda: now + live_trader.WORST_PERFORMER_COOLDOWN + 1)
     _ticks(t, 1)
     assert t.close_calls[-1] == ("C", "WORST_PERFORMER")
+
+
+def _positions_at_0204(now):
+    # The live book on 2026-12-12 02:04:53, 11 s after the BTC entry. Before
+    # the grace period the fresh BTC short made three losers and SOL was closed.
+    return {
+        "BTCUSDT": _pos(0.258, entry=47266.40, pnl=-6.04, opened_at=now - 11),
+        "ETHUSDT": _pos(8.49, entry=1443.71, pnl=-88.30, opened_at=now - 9 * 3600),
+        "SOLUSDT": _pos(214.1, entry=57.15, pnl=-107.05, opened_at=now - 74 * 60),
+    }
+
+
+def test_fresh_entry_does_not_count_as_a_losing_position():
+    now = time.time()
+    positions = _positions_at_0204(now)
+    t = _trader(positions, _Store(prices={s: 1.0 for s in positions}))
+    _ticks(t, 5)
+    assert t.close_calls == []
+    assert set(positions) == {"BTCUSDT", "ETHUSDT", "SOLUSDT"}
+
+
+def test_position_counts_once_the_grace_period_is_over(monkeypatch):
+    now = time.time()
+    positions = _positions_at_0204(now)
+    t = _trader(positions, _Store(prices={s: 1.0 for s in positions}))
+    monkeypatch.setattr(live_trader.time, "time", lambda: now + live_trader.WORST_PERFORMER_GRACE + 1)
+    _ticks(t, 1)
+    assert t.close_calls == [("SOLUSDT", "WORST_PERFORMER")]
+
+
+def test_fresh_position_is_never_the_one_closed():
+    now = time.time()
+    positions = {
+        "A": _pos(1.0, pnl=-0.6, opened_at=now - 7200),
+        "B": _pos(1.0, pnl=-0.7, opened_at=now - 7200),
+        "C": _pos(1.0, pnl=-0.8),            # taken over from Bybit: no open time, counts
+        "D": _pos(1.0, pnl=-2.0, opened_at=now - 60),
+    }
+    t = _trader(positions, _Store(prices={s: 100.0 for s in positions}))
+    _ticks(t, 1)
+    assert t.close_calls == [("C", "WORST_PERFORMER")]

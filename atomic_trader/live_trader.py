@@ -25,6 +25,10 @@ async def _call(func, *args, **kwargs):
 # notional) before it may act, and minimum seconds between two closes.
 WORST_PERFORMER_MIN_LOSS = 0.005
 WORST_PERFORMER_COOLDOWN = 3600
+# Seconds after entry during which a position does not count toward that
+# breaker. A fresh entry is a few dollars red from spread and fee alone; when
+# it counted, the bot's own new entry closed an older position 11 s later.
+WORST_PERFORMER_GRACE = 600
 
 # The trend and volatility regime is refreshed every minute from closed 1h
 # candles. Older than this means the feed has stopped: open nothing new.
@@ -559,14 +563,20 @@ class AsyncLiveTrader:
         # 5. Too many concurrent losing positions
         # Only acts on a meaningful loss (noise of a few cents must not churn
         # positions) and at most once per WORST_PERFORMER_COOLDOWN seconds.
-        losing_positions = sum(1 for p in self.risk_manager.positions.values() if p.get('pnl', 0) < 0)
-        cooled_down = time.time() - getattr(self, '_last_worst_close', 0) >= WORST_PERFORMER_COOLDOWN
+        # Positions opened in the last WORST_PERFORMER_GRACE seconds are left
+        # out: neither counted as losing nor closed. A position taken over
+        # from Bybit without a known open time counts.
+        now = time.time()
+        settled = {s: p for s, p in self.risk_manager.positions.items()
+                   if now - (p.get('opened_at') or 0) >= WORST_PERFORMER_GRACE}
+        losing_positions = sum(1 for p in settled.values() if p.get('pnl', 0) < 0)
+        cooled_down = now - getattr(self, '_last_worst_close', 0) >= WORST_PERFORMER_COOLDOWN
         if losing_positions >= 3 and cooled_down:
             print(f"{Fore.RED}[CIRCUIT BREAKER] {losing_positions} concurrent losing positions — reducing risk!{Style.RESET_ALL}")
             # Close worst performer
             worst_symbol = None
             worst_pnl = 0
-            for symbol, pos in self.risk_manager.positions.items():
+            for symbol, pos in settled.items():
                 pnl_pct = pos.get('pnl', 0) / (pos.get('entry_price', 1) * pos.get('size', 1)) if pos.get('size', 0) > 0 else 0
                 if pnl_pct < worst_pnl:
                     worst_pnl = pnl_pct
