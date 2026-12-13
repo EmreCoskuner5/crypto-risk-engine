@@ -15,35 +15,37 @@
 ![Status: research](https://img.shields.io/badge/status-research%20%C2%B7%20not%20profitable-lightgrey)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[Results](#-results-at-a-glance) · [How it works](#-how-it-works) · [Methodology](#-methodology--how-real-are-these-numbers) · [Quick start](#-quick-start) · [Reproduce](#-reproduce-the-analysis)
+[Results](#-results-at-a-glance) · [Live test](#-live-real-test) · [How it works](#-how-it-works) · [Methodology](#-methodology--how-real-are-these-numbers) · [Quick start](#-quick-start) · [Reproduce](#-reproduce-the-analysis)
 
 </div>
 
 ---
 
 > [!IMPORTANT]
-> **The engine works; the current signal has no edge.** Over 12 months of real Bybit data the strategy loses on BTC, ETH and SOL, and its win rate sits well below the break-even rate on every asset. The 20-trade live demo record lost money too. The numbers below are published as they are, not tuned to look good. Use this repo as a solid execution/risk framework to test *your own* signals, not as a money printer.
+> **The engine works; the current signal has no edge.** Over 12 months of real Bybit data the strategy loses on BTC, ETH and SOL, and its win rate sits well below the break-even rate on every asset. The 20-trade live demo log and the first 14-trade live real test of the current bot lost money too. The numbers below are published as they are, not tuned to look good. Use this repo as a solid execution/risk framework to test *your own* signals, not as a money printer.
 
 ## 📊 Results at a glance
 
 12-month backtest on Bybit 1h klines (2025-11-18 → 2026-11-28), $10,000 start, 1% risk per trade, **realistic costs** (0.055% taker fee + 0.05% slippage per side).
 
-| | BTC | ETH | SOL | Live demo log |
-|---|---:|---:|---:|---:|
-| Trades | 176 | 234 | 276 | 20 |
-| Win rate | 22.7% | 22.6% | 24.6% | 20.0% |
-| 95% CI of win rate | 17–30% | 18–28% | 20–30% | 8–42% |
-| **Break-even win rate** | 31.6% | 31.6% | 31.6% | 28.6%¹ |
-| p (win rate > break-even) | 0.996 | 0.999 | 0.995 | n/a |
-| Expectancy per trade | −0.19 R | −0.19 R | −0.08 R | −0.31 R |
-| Profit factor | 0.69 | 0.69 | 0.86 | 0.62 |
-| **Net return** | **−36.4%** | **−48.2%** | **−28.6%** | **−$631** |
-| Max drawdown | 44.4% | 55.3% | 30.3% | n/a |
-| Sharpe (annualised) | −2.29 | −2.72 | −1.28 | n/a |
-| Buy & hold, same period | −36.4% | −47.4% | −50.3% | n/a |
-| Beats random entries | 57% | 61% | **98%** | n/a |
+| | BTC | ETH | SOL | Live demo log | Live real test² |
+|---|---:|---:|---:|---:|---:|
+| Trades | 176 | 234 | 276 | 20 | 14 |
+| Win rate | 22.7% | 22.6% | 24.6% | 20.0% | 21.4% |
+| 95% CI of win rate | 17–30% | 18–28% | 20–30% | 8–42% | 8–48% |
+| **Break-even win rate** | 31.6% | 31.6% | 31.6% | 28.6%¹ | 23.9%³ |
+| p (win rate > break-even) | 0.996 | 0.999 | 0.995 | n/a | n/a |
+| Expectancy per trade | −0.19 R | −0.19 R | −0.08 R | −0.31 R | +0.02 R³ |
+| Profit factor | 0.69 | 0.69 | 0.86 | 0.62 | 0.87 |
+| **Net return** | **−36.4%** | **−48.2%** | **−28.6%** | **−$631** | **−$152** |
+| Max drawdown | 44.4% | 55.3% | 30.3% | n/a | −$1,172 |
+| Sharpe (annualised) | −2.29 | −2.72 | −1.28 | n/a | n/a |
+| Buy & hold, same period | −36.4% | −47.4% | −50.3% | n/a | n/a |
+| Beats random entries | 57% | 61% | **98%** | n/a | n/a |
 
-<sub>¹ Live demo trades were logged without fees. R = 1% of equity risked per trade. Full numbers: [`docs/performance/report.json`](docs/performance/report.json).</sub>
+<sub>¹ Live demo trades were logged without fees. R = 1% of equity risked per trade. Full numbers: [`docs/performance/report.json`](docs/performance/report.json).<br>
+² Current bot on Bybit Demo, 2026-12-10 20:18 → 2026-12-12 18:41 CET, net of fees from Bybit's own closed-PnL records. Details in [Live real test](#-live-real-test).<br>
+³ From the actual average win and loss after fees. R is each trade's own risk (0.5–0.75% of equity). The later losses were sized larger than the early wins, so the result is slightly positive in R but negative in dollars.</sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/performance/equity-dark.png">
@@ -56,6 +58,7 @@
 - **Costs matter.** Fees and slippage cost $760–$1,260 per asset over the year, roughly 8–13% of starting capital.
 - **Better than chance on SOL, not on BTC/ETH.** Compared with 300 random-entry runs that use the same sizing, exits, fees and trade frequency, the signal beats 98% of them on SOL but only 57–61% on BTC and ETH. One strong result out of three assets is a hint worth investigating, not proof.
 - **Stable losses, not one bad month.** Both halves of the year are negative on every asset (BTC −24% / −16%, ETH −25% / −31%, SOL −23% / −10%).
+- **The live real test agrees so far.** 14 trades of the current bot won 21.4%, close to the backtest, and ended at −$152 after $243 of fees. All 11 losses were early cuts by a live-only circuit breaker.
 - **The old "33% win-rate, +$100" case study was the first 6 of 20 trades.** The complete live demo log ended at **−$631** with 4 wins and 16 losses.
 
 <table>
@@ -79,6 +82,38 @@
   <source media="(prefers-color-scheme: dark)" srcset="docs/performance/montecarlo-dark.png">
   <img alt="Distribution of returns from 300 random-entry runs per asset, with the strategy's return marked" src="docs/performance/montecarlo-light.png">
 </picture>
+
+---
+
+## 📡 Live real test
+
+The current bot runs around the clock on a cloud VM against **Bybit Demo Trading** (simulated money, real market prices). A test window starts after each code change that affects trading, and only trades opened inside the window count. One trade is one entry; net PnL comes from Bybit's own closed-PnL records, fees included.
+
+**Window 1: 2026-12-10 20:18 → 2026-12-12 18:41 CET (46 hours)**
+
+| | |
+|---|---|
+| Completed trades | 14, all shorts on BTC, ETH and SOL perpetuals |
+| Wins / losses | 3 / 11 |
+| **Win rate** | **21.4%** (95% CI 8–48%) |
+| Break-even win rate (actual avg win and loss) | 23.9% |
+| **Net PnL after fees** | **−$151.97** (wins +$1,020.01, losses −$1,171.96) |
+| Fees | $242.62 (before fees: +$90.65) |
+| Average win / average loss | +$340.00 (+1.38 R) / −$106.54 (−0.36 R) |
+| Profit factor | 0.87 |
+| Largest drawdown (closed trades) | −$1,172, 11 losses in a row |
+| By symbol | SOL 1/5 (−$9.92) · BTC 1/5 (−$34.27) · ETH 1/4 (−$107.78) |
+| Risk per trade | 0.5% of equity in risk-off, 0.75% in mixed regime |
+
+**What happened**
+- **The 3 wins were one market move.** Three shorts opened within 6 hours. Each took half its profit at 1.5 R and closed the rest on the trailing stop, still in profit.
+- **All 11 losses came from the worst-performer circuit breaker**, not from a stop. When 3 positions are losing at once, the bot closes the worst one if it is down at least 0.5%. The losses were −0.26 R to −0.59 R; none reached its own 2% stop or its first target. The backtest has no such rule.
+- **4 of those 11 closes were triggered by the bot's own entry**, 11–21 seconds after it. A fresh position is a few dollars red from spread and fee alone, so it counted as the third losing position. [PR #18](https://github.com/EmreCoskuner5/crypto-risk-engine/pull/18) fixed this: a position younger than 10 minutes no longer counts.
+- **The sample is small and correlated.** 14 trades in one direction, on three coins that move together, amount to about two market bets. The 21% win rate is in line with the backtest; it neither confirms nor rules out an edge.
+
+**Window 2: since 2026-12-12 18:41 CET, after PR #18.** In progress, no completed trades yet (as of 2026-12-13). Three positions left over from window 1 are not counted. They hold all three symbols, and the bot opens one position per symbol, so window 2's first trade comes after one of them closes.
+
+Reproduce window 1 (needs the Demo API key): `python scripts/analysis/live_review.py --since 2026-12-10T19:20:00 --until 2026-12-12T17:41:38`. The times are UTC; the start is one minute late on purpose, to skip two older positions that closed at the start of the window.
 
 ---
 
@@ -155,6 +190,7 @@ graph LR
 | Entries fill at the signal candle's close (1h bars) | Slightly optimistic vs. next-bar entry |
 | Funding payments are not modelled | Can add or subtract ~0.01%/8h per position |
 | The live demo log is short (20 trades) and came from an earlier bot version | Its confidence interval (8–42%) is too wide to conclude anything alone |
+| The live real test so far is 14 correlated shorts over 2 days, shaped by a live-only circuit breaker | Its confidence interval (8–48%) is too wide to conclude anything alone |
 
 **Bottom line:** the risk layer behaved as designed (every loss capped near 1R, daily-loss breakers fired when needed), but 1% risk per trade still compounds into a 30–55% drawdown when the signal is wrong more often than break-even allows, and the entry signal does not predict direction well enough to pay for a 2:5 bracket plus costs. A live edge would need a win rate above ~32% sustained over a few hundred trades.
 
