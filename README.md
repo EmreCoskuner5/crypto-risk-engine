@@ -4,14 +4,14 @@
 
 **An async crypto trading engine with a risk manager built first, and an honest scorecard of what the strategy actually does.**
 
-**At a glance:** Python · asyncio · Bybit V5 · Prometheus + Grafana · Docker Compose · 120 pytest tests · GitHub Actions CI
+**At a glance:** Python · asyncio · Bybit V5 · Prometheus + Grafana · Docker Compose · 134 pytest tests · GitHub Actions CI
 
 **What it shows:** fail-safe risk management (stale-data handling, circuit breakers, exchange-side SL/TP) and reproducible, honestly reported backtesting.
 
 [![CI](https://github.com/EmreCoskuner5/crypto-risk-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/EmreCoskuner5/crypto-risk-engine/actions)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10+-3776AB?logo=python&logoColor=white)
 ![Exchange: Bybit V5](https://img.shields.io/badge/exchange-Bybit%20V5-F7A600)
-![Tests: 120 passing](https://img.shields.io/badge/tests-120%20passing-2ea44f)
+![Tests: 134 passing](https://img.shields.io/badge/tests-134%20passing-2ea44f)
 ![Status: research](https://img.shields.io/badge/status-research%20%C2%B7%20not%20profitable-lightgrey)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -22,7 +22,7 @@
 ---
 
 > [!IMPORTANT]
-> **The engine works; the current signal has no edge.** Over 12 months of real Bybit data the strategy loses on BTC, ETH and SOL, and its win rate sits well below the break-even rate on every asset. The 20-trade live demo log and the first 14-trade live real test of the current bot lost money too. The numbers below are published as they are, not tuned to look good. Use this repo as a solid execution/risk framework to test *your own* signals, not as a money printer.
+> **The engine works; the 1h signal measured below has no edge, and live trading has moved to a slow [daily trend rule](#-daily-trend-rule-the-default-since-the-strategy-review) that is not proven either.** Over 12 months of real Bybit data the strategy loses on BTC, ETH and SOL, and its win rate sits well below the break-even rate on every asset. The 20-trade live demo log and the first 14-trade live real test of the current bot lost money too. The numbers below are published as they are, not tuned to look good. Use this repo as a solid execution/risk framework to test *your own* signals, not as a money printer.
 
 ## 📊 Results at a glance
 
@@ -111,13 +111,38 @@ The current bot runs around the clock on a cloud VM against **Bybit Demo Trading
 - **4 of those 11 closes were triggered by the bot's own entry**, 11–21 seconds after it. A fresh position is a few dollars red from spread and fee alone, so it counted as the third losing position. [PR #18](https://github.com/EmreCoskuner5/crypto-risk-engine/pull/18) fixed this: a position younger than 10 minutes no longer counts.
 - **The sample is small and correlated.** 14 trades in one direction, on three coins that move together, amount to about two market bets. The 21% win rate is in line with the backtest; it neither confirms nor rules out an edge.
 
-**Window 2: since 2026-12-12 18:41 CET, after PR #18.** In progress, no completed trades yet (as of 2026-12-13). Three positions left over from window 1 are not counted. They hold all three symbols, and the bot opens one position per symbol, so window 2's first trade comes after one of them closes.
+**Window 2: 2026-12-12 18:41 → 2026-12-14 CET, after PR #18.** Ended when live trading moved to the [daily trend rule](#-daily-trend-rule-the-default-since-the-strategy-review). 4 entries, 2 completed, both losses (net −$580.36, fees $42.52). The 2 still open were handed to the new rule and are not counted.
 
 Reproduce window 1 (needs the Demo API key): `python scripts/analysis/live_review.py --since 2026-12-10T19:20:00 --until 2026-12-12T17:41:38`. The times are UTC; the start is one minute late on purpose, to skip two older positions that closed at the start of the window.
 
 ---
 
+## 🐢 Daily trend rule (the default since the strategy review)
+
+The 1h signal below traded about 700 times a year across the three coins and did not predict direction well enough to pay the fees. `live-trade` now runs a much slower rule ([`atomic_trader/trend.py`](atomic_trader/trend.py)):
+
+- Once a day, after the UTC daily candle closes: **long** if the coin is higher than 30 days ago, **short** if lower.
+- Size shrinks as volatility grows (20% annualised target per coin, a third of equity each, never above 1x).
+- A position changes only when the direction flips or the size is more than 25% off.
+- No take-profit or trailing stop. A 3% daily loss closes everything until the next UTC day, and a 25% stop on Bybit covers the time the bot is offline.
+
+Backtest 2021-05-01 → 2026-12-13, fees, slippage and funding included; the intraday 3% daily limit is not modelled (`python scripts/analysis/trend_backtest.py`):
+
+| Total | Per year | Sharpe | Max drawdown | Orders per year | Fees per year |
+|---:|---:|---:|---:|---:|---:|
+| +127% | +15.7% | 0.91 | −21% | 105 | 2.3% |
+
+| 2021 | 2022 | 2023 | 2024 | 2025 | 2026 |
+|---:|---:|---:|---:|---:|---:|
+| +4% | +10% | +44% | −1% | +12% | +24% |
+
+**Do not read this as proof of an edge.** The rule was picked from 16 candidates after seeing all of this data, the best of 16 rules with no edge would look this good about 13% of the time, and it was not the winner of the in-sample period. Only new live data can test it, and that takes months. The earlier engine still runs with `live-trade --strategy=intraday`; `paper-trade` and `PAPER_MODE=true` still simulate the 1h signal.
+
+---
+
 ## 🧠 How it works
+
+> This section describes the 1h-signal engine (`--strategy=intraday`). The daily trend rule needs only Bybit's REST API: daily candles, positions and orders.
 
 ```mermaid
 graph LR
@@ -244,7 +269,8 @@ Without Docker the bot still runs and logs trades to `trade_history.csv`.
 ```bash
 python scripts/analysis/performance_report.py --months 12 --sims 300   # ~2 min, writes docs/performance/report.json
 pip install matplotlib && python scripts/analysis/make_charts.py       # regenerates the charts above
-python -m atomic_trader.cli backtest --months=12 --symbol=SOLUSDT      # single-asset backtest
+python -m atomic_trader.cli backtest --months=12 --symbol=SOLUSDT      # single-asset backtest (1h signal)
+python scripts/analysis/trend_backtest.py                             # daily trend rule, public data
 python scripts/analysis/live_review.py --since 2026-11-29             # live/demo review: Bybit net PnL + trade journal (read-only)
 ```
 
@@ -255,7 +281,7 @@ Want to test your own idea? Change the entry rules in `atomic_trader/backtest/en
 ## 🧪 Tests
 
 ```bash
-pytest -q tests/     # 120 passed
+pytest -q tests/     # 134 passed
 ```
 Covers risk sizing, daily resets, circuit breakers, signal confirmation, backtest mechanics and the Bybit client (request signing, payloads, quantity rounding, error codes).
 
@@ -269,7 +295,9 @@ atomic_trader/
 ├── exchange/        # Bybit V5 REST client
 ├── backtest/        # kline loader + bar-by-bar engine
 ├── risk_manager.py
-├── live_trader.py   # execution loop (Bybit)
+├── trend.py         # the daily trend rule (shared with its backtest)
+├── trend_trader.py  # live loop for the daily trend rule (default)
+├── live_trader.py   # 1h-signal execution loop (--strategy=intraday)
 ├── paper_trader.py
 └── cli.py
 scripts/

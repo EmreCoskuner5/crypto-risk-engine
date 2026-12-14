@@ -29,13 +29,13 @@ print("account :", "DEMO" if "demo" in c.base_url else "!! NOT DEMO: " + c.base_
 for p in c.get_positions():
     print(f"  {p['symbol']:8} {p['direction']:5} qty {p['qty']:<8} entry {p['entry_price']:<10} uPnL {p['unrealized_pnl']:+.2f}")
 try:
-    d = json.load(open('.risk_state.json'))
-    paused = d['halt_until'] > time.time()
-    print("risk    : consecutive losses", d['consecutive_losses'], "| PAUSED until " + time.strftime('%H:%M', time.localtime(d['halt_until'])) if paused else "| not paused")
+    d = json.load(open('.trend_state.json'))
+    print("trend   : last daily decision", max(d['decided'].values(), default='none'), "(UTC) |",
+          "HALTED by the daily loss limit" if d['halted'] else "not halted")
 except FileNotFoundError:
-    print("risk    : no .risk_state.json yet")
+    print("trend   : no .trend_state.json yet")
 PY
-echo "metrics : $(curl -s --max-time 3 127.0.0.1:8000/metrics | grep -E '^atomic_live_(regime_score|circuit_breaker_active)' | tr '\n' ' ')"
+echo "metrics : $(curl -s --max-time 3 127.0.0.1:8000/metrics | grep -E '^atomic_live_circuit_breaker_active' | tr '\n' ' ')"
 echo "last trades:"; tail -3 trade_history.csv 2>/dev/null || echo "  none yet"
 EOS
     ;;
@@ -53,7 +53,7 @@ EOS
     ;;
   pull-data)
     mkdir -p "$ROOT/data/server/journal"
-    scp "$REMOTE:$APP/trade_history.csv" "$REMOTE:$APP/.risk_state.json" "$ROOT/data/server/" || true
+    scp "$REMOTE:$APP/trade_history.csv" "$REMOTE:$APP/.risk_state.json" "$REMOTE:$APP/.trend_state.json" "$ROOT/data/server/" || true
     scp "$REMOTE:$APP/data/journal/trades.jsonl" "$ROOT/data/server/journal/" || true
     echo "copied to data/server/"
     ;;

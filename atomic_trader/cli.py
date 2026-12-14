@@ -112,8 +112,14 @@ from atomic_trader.live_trader import AsyncLiveTrader
 from atomic_trader.data.aggregator import build_default_aggregator
 
 
-def cmd_live_trade(interval: int = 10, verbose: bool = False) -> None:
-    """Start live trading engine on Bybit (Demo Trading by default)."""
+def cmd_live_trade(interval: int = 10, verbose: bool = False, strategy: str = "trend") -> None:
+    """Start live trading engine on Bybit (Demo Trading by default).
+
+    strategy "trend" is the once-a-day 30-day trend rule; "intraday" is the
+    earlier 1h-signal engine, kept for comparison."""
+    if strategy not in ("trend", "intraday"):
+        print(f"{Fore.RED}Unknown strategy: {strategy} (use trend or intraday){Style.RESET_ALL}")
+        raise SystemExit(1)
     _setup_logging(verbose)
     import os
     from dotenv import load_dotenv
@@ -131,12 +137,16 @@ def cmd_live_trade(interval: int = 10, verbose: bool = False) -> None:
         print(f"{Fore.YELLOW}    Önce çalışan botu durdur (onun terminalinde Ctrl+C), sonra tekrar dene.{Style.RESET_ALL}")
         raise SystemExit(1)
 
-    print(f"{Fore.CYAN}[+] Initializing Live Trading Engine (interval={interval}s){Style.RESET_ALL}")
+    print(f"{Fore.CYAN}[+] Initializing Live Trading Engine (strategy={strategy}, interval={interval}s){Style.RESET_ALL}")
 
     try:
-        agg = build_default_aggregator()
-        lt = AsyncLiveTrader(aggregator=agg, interval=interval)
-        asyncio.run(lt.start())
+        if strategy == "trend":
+            from atomic_trader.trend_trader import TrendTrader
+            TrendTrader(interval=interval).run()
+        else:
+            agg = build_default_aggregator()
+            lt = AsyncLiveTrader(aggregator=agg, interval=interval)
+            asyncio.run(lt.start())
     except KeyboardInterrupt:
         print(f"\n{Fore.YELLOW}[!] Stopped by user.{Style.RESET_ALL}")
     finally:
@@ -233,10 +243,13 @@ def main() -> None:
         fn(interval=interval, verbose=verbose)
     elif command == "live-trade":
         interval = 60
+        strategy = "trend"
         for arg in args[1:]:
             if arg.startswith("--interval="):
                 interval = int(arg.split("=")[1])
-        fn(interval=interval, verbose=verbose)
+            elif arg.startswith("--strategy="):
+                strategy = arg.split("=")[1]
+        fn(interval=interval, verbose=verbose, strategy=strategy)
     elif command == "test-alpaca":
         symbol = args[1] if len(args) > 1 and not args[1].startswith("-") else "AAPL"
         fn(symbol=symbol, verbose=verbose)

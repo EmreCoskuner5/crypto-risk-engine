@@ -272,12 +272,14 @@ class BybitClient:
 
     def set_trading_stop(self, symbol: str, stop_loss: float | None = None,
                          take_profit: float | None = None) -> None:
-        """Attach exchange-side SL/TP to the whole position (backstop for software SL/TP)."""
+        """Attach exchange-side SL/TP to the whole position (backstop for software SL/TP).
+
+        take_profit=0 removes a take-profit that is already set."""
         params: dict[str, Any] = {"category": CATEGORY, "symbol": symbol,
                                   "tpslMode": "Full", "positionIdx": 0}
         if stop_loss:
             params["stopLoss"] = f"{stop_loss:.2f}"
-        if take_profit:
+        if take_profit is not None:
             params["takeProfit"] = f"{take_profit:.2f}"
         try:
             self.post("/v5/position/trading-stop", params)
